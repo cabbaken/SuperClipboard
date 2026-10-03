@@ -1,0 +1,39 @@
+name: Build and test
+on: [push, pull_request]
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    env:
+      CARGO_HOME: ${{ github.workspace }}/env/cargo
+      RUSTUP_HOME: ${{ github.workspace }}/env/rustup
+      CARGO_TARGET_DIR: ${{ github.workspace }}/env/target
+      PLAYWRIGHT_BROWSERS_PATH: ${{ github.workspace }}/env/playwright
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.19.0
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Linux prerequisites
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libxcb1-dev
+      - name: Set up Windows dependencies
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/setup.ps1
+      - name: Set up Unix dependencies
+        if: runner.os != 'Windows'
+        shell: bash
+        run: bash scripts/setup.sh
+      - run: pnpm build
+      - run: pnpm test
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --test store
+      - run: cargo check --manifest-path src-tauri/Cargo.toml
+      - run: pnpm desktop:build

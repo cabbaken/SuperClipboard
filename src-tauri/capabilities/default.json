@@ -1,0 +1,16 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main-capability",
+  "description": "Local main and side panels, hide/drag actions, and archive pickers. No remote content permissions.",
+  "windows": [
+    "main",
+    "side"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-hide",
+    "dialog:allow-open",
+    "dialog:allow-save",
+    "core:window:allow-start-dragging"
+  ]
+}

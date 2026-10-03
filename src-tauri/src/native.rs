@@ -1,0 +1,493 @@
+use crate::{
+    models::{Capture, FileRef},
+    store::{Result, Store, MAX_ITEM_BYTES},
+};
+use clipboard_rs::{
+    common::{RustImage, RustImageData},
+    Clipboard, ClipboardContent, ClipboardContext, ClipboardHandler, ClipboardWatcher,
+    ClipboardWatcherContext,
+};
+use std::{
+    path::PathBuf,
+    sync::{
+        mpsc::{self, Sender, SyncSender},
+        Arc, Mutex,
+    },
+    thread,
+    time::{Duration, Instant, UNIX_EPOCH},
+};
+use tauri::{AppHandle, Emitter};
+
+const MARKER: &str = "app.superclipboard.publication";
+enum Request {
+    Capture {
+        provenance: String,
+        reply: Option<Sender<Result<()>>>,
+    },
+    Copy {
+        id: String,
+        plain: bool,
+        path: bool,
+        reply: Sender<Result<()>>,
+    },
+}
+pub struct Native {
+    sender: SyncSender<Request>,
+    pub status: Arc<Mutex<String>>,
+}
+impl Native {
+    pub fn start(app: AppHandle, store: Arc<Store>) -> Self {
+        let (sender, receiver) = mpsc::sync_channel(32);
+        let status = Arc::new(Mutex::new("Preparing clipboard capture".into()));
+        let worker_status = status.clone();
+        let worker_app = app.clone();
+        thread::spawn(move || {
+            let ctx = match ClipboardContext::new() {
+                Ok(ctx) => ctx,
+                Err(error) => {
+                    set_status(
+                        &worker_status,
+                        &worker_app,
+                        &format!("Clipboard unavailable: {error}"),
+                    );
+                    return;
+                }
+            };
+            let mut last_sequence = None;
+            let mut last_write: Option<Instant> = None;
+            for request in receiver {
+                match request {
+                    Request::Capture { provenance, reply } => {
+                        let explicit = reply.is_some();
+                        let result = capture(
+                            &ctx,
+                            &store,
+                            &worker_app,
+                            &provenance,
+                            explicit,
+                            last_write
+                                .take()
+                                .is_some_and(|time| time.elapsed() < Duration::from_secs(2)),
+                            &mut last_sequence,
+                        );
+                        match &result {
+                            Ok(_) => set_status(
+                                &worker_status,
+                                &worker_app,
+                                "Desktop capture · clipboard notifications",
+                            ),
+                            Err(error) => set_status(&worker_status, &worker_app, error),
+                        }
+                        if let Some(reply) = reply {
+                            let _ = reply.send(result);
+                        }
+                    }
+                    Request::Copy {
+                        id,
+                        plain,
+                        path,
+                        reply,
+                    } => {
+                        let result = publish(&ctx, &store, &id, plain, path);
+                        if result.is_ok() {
+                            last_sequence = clipboard_sequence();
+                            last_write = Some(Instant::now());
+                        }
+                        let _ = reply.send(result);
+                    }
+                }
+            }
+        });
+        let _ = sender.try_send(Request::Capture {
+            provenance: "startup".into(),
+            reply: None,
+        });
+        let watcher_sender = sender.clone();
+        let watcher_status = status.clone();
+        thread::spawn(move || match ClipboardWatcherContext::new() {
+            Ok(mut watcher) => {
+                watcher.add_handler(Notifier {
+                    sender: watcher_sender,
+                    status: watcher_status,
+                    app,
+                });
+                watcher.start_watch();
+            }
+            Err(error) => set_status(
+                &watcher_status,
+                &app,
+                &format!("Automatic capture unavailable: {error}. Use Read clipboard."),
+            ),
+        });
+        Self { sender, status }
+    }
+    pub fn capture_now(&self) -> Result<()> {
+        let (sender, receiver) = mpsc::channel();
+        self.sender
+            .send(Request::Capture {
+                provenance: "manual".into(),
+                reply: Some(sender),
+            })
+            .map_err(|_| "Clipboard worker unavailable.")?;
+        receiver
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "Clipboard read timed out.")?
+    }
+    pub fn copy(&self, id: String, plain: bool, path: bool) -> Result<()> {
+        let (sender, receiver) = mpsc::channel();
+        self.sender
+            .send(Request::Copy {
+                id,
+                plain,
+                path,
+                reply: sender,
+            })
+            .map_err(|_| "Clipboard worker unavailable.")?;
+        receiver
+            .recv_timeout(Duration::from_secs(30))
+            .map_err(|_| "Clipboard write timed out.")?
+    }
+}
+struct Notifier {
+    sender: SyncSender<Request>,
+    status: Arc<Mutex<String>>,
+    app: AppHandle,
+}
+impl ClipboardHandler for Notifier {
+    fn on_clipboard_change(&mut self) {
+        if self
+            .sender
+            .try_send(Request::Capture {
+                provenance: "live".into(),
+                reply: None,
+            })
+            .is_err()
+        {
+            set_status(
+                &self.status,
+                &self.app,
+                "Capture queue busy; an update may have been skipped.",
+            );
+        }
+    }
+}
+fn set_status(status: &Mutex<String>, app: &AppHandle, value: &str) {
+    if let Ok(mut status) = status.lock() {
+        if *status != value {
+            *status = value.into();
+            let _ = app.emit("history-changed", ());
+        }
+    }
+}
+fn capture(
+    ctx: &ClipboardContext,
+    store: &Store,
+    app: &AppHandle,
+    provenance: &str,
+    explicit: bool,
+    self_write_recent: bool,
+    last_sequence: &mut Option<u32>,
+) -> Result<()> {
+    let preferences = store.settings()?;
+    if preferences.paused {
+        return if explicit {
+            Err("Capture is paused. Resume capture first.".into())
+        } else {
+            Ok(())
+        };
+    }
+    // Include privacy markers and source metadata in the same sequence window as payloads.
+    let sequence = clipboard_sequence();
+    if !explicit && sequence.is_some() && sequence == *last_sequence {
+        return Ok(());
+    }
+    // Windows uses a publication sequence. Other platforms get a single bounded marker check.
+    // A marker on an unrelated later copy never suppresses that copy indefinitely.
+    if !explicit && (provenance == "startup" || (sequence.is_none() && self_write_recent)) {
+        if let Ok(marker) = ctx.get_buffer(MARKER) {
+            if let Ok(marker) = String::from_utf8(marker) {
+                if let Some((device, id)) = marker.split_once('\n') {
+                    if device == store.device && store.block(id).is_ok() {
+                        return Ok(());
+                    }
+                }
+            }
+        }
+    }
+    if sensitive(ctx) {
+        return if explicit {
+            Err("The source marked this clipboard content as excluded from history.".into())
+        } else {
+            Ok(())
+        };
+    }
+    let (source_id, source_name, attribution) = source_app();
+    if preferences.excluded_apps.contains(&source_id) {
+        return if explicit {
+            Err("The source app is excluded from capture.".into())
+        } else {
+            Ok(())
+        };
+    }
+    let mut text = ctx.get_text().ok();
+    if text
+        .as_ref()
+        .is_some_and(|value| value.len() > MAX_ITEM_BYTES)
+    {
+        return Err("Text exceeds the 32 MB capture limit. Nothing was truncated.".into());
+    }
+    let html = ctx.get_html().ok().filter(|s| !s.is_empty());
+    let rtf = ctx.get_rich_text().ok().filter(|s| !s.is_empty());
+    let files = ctx
+        .get_files()
+        .ok()
+        .map(|files| files.into_iter().map(file_ref).collect::<Vec<_>>())
+        .filter(|f| !f.is_empty());
+    let image = match ctx.get_image() {
+        Ok(image) if !image.is_empty() => {
+            let (width, height) = image.get_size();
+            if u64::from(width) * u64::from(height) > 50_000_000 {
+                return Err("Image dimensions exceed the 50 megapixel limit.".into());
+            }
+            Some(
+                image
+                    .to_png()
+                    .map_err(|e| e.to_string())?
+                    .get_bytes()
+                    .to_vec(),
+            )
+        }
+        _ => None,
+    };
+    if clipboard_sequence() != sequence {
+        return Err("Clipboard changed during capture. Copy the content again.".into());
+    }
+    if text.is_none() && html.is_some() {
+        text = html.clone();
+    }
+    let captured = store.capture(Capture {
+        text,
+        html,
+        rtf,
+        image,
+        files,
+        source_id,
+        source_name,
+        attribution,
+        provenance: provenance.into(),
+    })?;
+    *last_sequence = sequence;
+    if captured {
+        let _ = app.emit("history-changed", ());
+    } else if explicit {
+        return Err("The clipboard contains no supported content.".into());
+    }
+    Ok(())
+}
+fn file_ref(value: String) -> FileRef {
+    let path = if value.starts_with("file:") {
+        url::Url::parse(&value)
+            .ok()
+            .and_then(|url| url.to_file_path().ok())
+            .unwrap_or_else(|| PathBuf::from(&value))
+    } else {
+        PathBuf::from(&value)
+    };
+    let metadata = std::fs::metadata(&path).ok();
+    FileRef {
+        path: path.to_string_lossy().into(),
+        name: path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| path.to_string_lossy().into()),
+        directory: metadata.as_ref().is_some_and(|m| m.is_dir()),
+        size: metadata.as_ref().map(|m| m.len()),
+        modified: metadata
+            .and_then(|m| m.modified().ok())
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_millis() as u64),
+    }
+}
+fn publish(ctx: &ClipboardContext, store: &Store, id: &str, plain: bool, path: bool) -> Result<()> {
+    let block = store.block(id)?;
+    let mut formats = Vec::new();
+    if path && !block.files.is_empty() {
+        formats.push(ClipboardContent::Text(
+            block
+                .files
+                .iter()
+                .map(|f| f.path.as_str())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ));
+    } else if plain {
+        let hash = block
+            .text_hash
+            .as_ref()
+            .ok_or("This block has no plain text representation.")?;
+        formats.push(ClipboardContent::Text(
+            String::from_utf8(store.payload(hash)?).map_err(|e| e.to_string())?,
+        ));
+    } else {
+        if !block.files.is_empty() {
+            for file in &block.files {
+                let metadata = std::fs::metadata(&file.path).map_err(|_| {
+                    format!("{} is missing or unavailable on this computer.", file.name)
+                })?;
+                if file.modified.is_some_and(|original| {
+                    metadata
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .is_some_and(|t| t.as_millis() as u64 != original)
+                }) {
+                    return Err(format!(
+                        "{} has changed since it was copied. Copy it again from the source.",
+                        file.name
+                    ));
+                }
+            }
+            let files = block
+                .files
+                .iter()
+                .map(|file| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        // clipboard-rs prefixes bare paths without escaping URI characters.
+                        url::Url::from_file_path(&file.path)
+                            .map(|url| url.to_string())
+                            .map_err(|_| format!("{} has an invalid local file path.", file.name))
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        Ok(file.path.clone())
+                    }
+                })
+                .collect::<Result<Vec<_>>>()?;
+            formats.push(ClipboardContent::Files(files));
+        }
+        for (hash, mime) in [
+            (&block.text_hash, "text"),
+            (&block.html_hash, "html"),
+            (&block.rtf_hash, "rtf"),
+        ] {
+            if let Some(hash) = hash {
+                let text = String::from_utf8(store.payload(hash)?).map_err(|e| e.to_string())?;
+                formats.push(match mime {
+                    "html" => ClipboardContent::Html(text),
+                    "rtf" => ClipboardContent::Rtf(text),
+                    _ => ClipboardContent::Text(text),
+                });
+            }
+        }
+        if let Some(hash) = &block.image_hash {
+            formats.push(ClipboardContent::Image(
+                RustImageData::from_bytes(&store.payload(hash)?).map_err(|e| e.to_string())?,
+            ));
+        }
+    }
+    if formats.is_empty() {
+        return Err("This block contains no supported representation.".into());
+    }
+    formats.push(ClipboardContent::Other(
+        MARKER.into(),
+        format!("{}\n{}", store.device, id).into_bytes(),
+    ));
+    for attempt in 0..3 {
+        match ctx.set(formats_for_retry(&formats)?) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                if attempt == 2 {
+                    return Err(format!("Clipboard write failed: {error}"));
+                }
+                thread::sleep(Duration::from_millis(40));
+            }
+        }
+    }
+    Ok(())
+}
+fn formats_for_retry(formats: &[ClipboardContent]) -> Result<Vec<ClipboardContent>> {
+    formats
+        .iter()
+        .map(|content| {
+            Ok(match content {
+                ClipboardContent::Text(value) => ClipboardContent::Text(value.clone()),
+                ClipboardContent::Html(value) => ClipboardContent::Html(value.clone()),
+                ClipboardContent::Rtf(value) => ClipboardContent::Rtf(value.clone()),
+                ClipboardContent::Files(value) => ClipboardContent::Files(value.clone()),
+                ClipboardContent::Other(format, value) => {
+                    ClipboardContent::Other(format.clone(), value.clone())
+                }
+                ClipboardContent::Image(value) => ClipboardContent::Image(
+                    RustImageData::from_bytes(
+                        value.to_png().map_err(|e| e.to_string())?.get_bytes(),
+                    )
+                    .map_err(|e| e.to_string())?,
+                ),
+            })
+        })
+        .collect()
+}
+fn sensitive(ctx: &ClipboardContext) -> bool {
+    ctx.get_buffer("ExcludeClipboardContentFromMonitorProcessing")
+        .is_ok()
+        || ctx
+            .get_buffer("CanIncludeInClipboardHistory")
+            .ok()
+            .is_some_and(|bytes| bytes.get(..4).is_some_and(|bytes| bytes == [0, 0, 0, 0]))
+}
+#[cfg(windows)]
+fn clipboard_sequence() -> Option<u32> {
+    Some(unsafe { windows_sys::Win32::System::DataExchange::GetClipboardSequenceNumber() })
+}
+#[cfg(not(windows))]
+fn clipboard_sequence() -> Option<u32> {
+    None
+}
+#[cfg(windows)]
+fn source_app() -> (String, String, String) {
+    use windows_sys::Win32::{
+        Foundation::CloseHandle,
+        System::{
+            DataExchange::GetClipboardOwner,
+            Threading::{
+                OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+            },
+        },
+        UI::WindowsAndMessaging::GetWindowThreadProcessId,
+    };
+    unsafe {
+        let owner = GetClipboardOwner();
+        let mut pid = 0;
+        if !owner.is_null() {
+            GetWindowThreadProcessId(owner, &mut pid);
+        }
+        if pid != 0 {
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if !process.is_null() {
+                let mut buffer = vec![0u16; 32768];
+                let mut len = buffer.len() as u32;
+                let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut len);
+                CloseHandle(process);
+                if ok != 0 {
+                    let full = String::from_utf16_lossy(&buffer[..len as usize]);
+                    if let Some(name) = std::path::Path::new(&full)
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                    {
+                        return (
+                            name.to_lowercase(),
+                            name.trim_end_matches(".exe").into(),
+                            "confirmed".into(),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    ("unknown".into(), "Unknown".into(), "unknown".into())
+}
+#[cfg(not(windows))]
+fn source_app() -> (String, String, String) {
+    ("unknown".into(), "Unknown".into(), "unknown".into())
+}

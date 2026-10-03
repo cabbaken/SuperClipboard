@@ -1,0 +1,10 @@
+packages:
+  - '.'
+nodeLinker: hoisted
+allowBuilds:
+  esbuild: true
+storeDir: env/pnpm-store
+cacheDir: env/pnpm-cache
+stateDir: env/pnpm-state
+modulesDir: node_modules
+virtualStoreDir: node_modules/.pnpm

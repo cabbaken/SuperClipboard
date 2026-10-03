@@ -1,0 +1,342 @@
+use crate::{
+    caret::editing_caret,
+    models::*,
+    native::Native,
+    panel_layout::{side_layout, SideAnchor},
+    store::{Result, Store},
+};
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    Emitter, Manager, State,
+};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+
+pub struct Backend {
+    store: Arc<Store>,
+    native: Arc<Native>,
+    shortcut_error: Mutex<Option<String>>,
+}
+fn changed(app: &tauri::AppHandle) {
+    let _ = app.emit("history-changed", ());
+}
+async fn blocking<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    tauri::async_runtime::spawn_blocking(task)
+        .await
+        .map_err(|e| e.to_string())?
+}
+#[tauri::command]
+async fn query_history(state: State<'_, Backend>, query: Query) -> Result<Page> {
+    let store = state.store.clone();
+    blocking(move || store.query(&query)).await
+}
+#[tauri::command]
+async fn history_stats(state: State<'_, Backend>) -> Result<Stats> {
+    let store = state.store.clone();
+    blocking(move || store.stats()).await
+}
+#[tauri::command]
+async fn read_payload(state: State<'_, Backend>, hash: String) -> Result<Vec<u8>> {
+    let store = state.store.clone();
+    blocking(move || store.payload(&hash)).await
+}
+#[tauri::command]
+async fn capture_content(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    capture: Capture,
+) -> Result<()> {
+    let store = state.store.clone();
+    blocking(move || store.capture(capture)).await?;
+    changed(&app);
+    Ok(())
+}
+#[tauri::command]
+async fn update_block(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    id: String,
+    pinned: bool,
+    local_only: bool,
+) -> Result<()> {
+    let store = state.store.clone();
+    blocking(move || store.update(&id, pinned, local_only)).await?;
+    changed(&app);
+    Ok(())
+}
+#[tauri::command]
+async fn delete_block(app: tauri::AppHandle, state: State<'_, Backend>, id: String) -> Result<()> {
+    let store = state.store.clone();
+    blocking(move || store.delete(&id)).await?;
+    changed(&app);
+    Ok(())
+}
+#[tauri::command]
+async fn clear_unpinned(app: tauri::AppHandle, state: State<'_, Backend>) -> Result<()> {
+    let store = state.store.clone();
+    blocking(move || store.clear()).await?;
+    changed(&app);
+    Ok(())
+}
+#[tauri::command]
+async fn get_settings(state: State<'_, Backend>) -> Result<Settings> {
+    let store = state.store.clone();
+    blocking(move || store.settings()).await
+}
+#[tauri::command]
+async fn save_settings(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    settings: Settings,
+) -> Result<()> {
+    let old = state.store.settings()?;
+    if old.shortcut != settings.shortcut {
+        app.global_shortcut()
+            .register(settings.shortcut.as_str())
+            .map_err(|e| format!("Shortcut could not be registered: {e}"))?;
+    }
+    let store = state.store.clone();
+    let preferences = settings.clone();
+    if let Err(error) = blocking(move || store.save_settings(&preferences)).await {
+        if old.shortcut != settings.shortcut {
+            let _ = app.global_shortcut().unregister(settings.shortcut.as_str());
+        }
+        return Err(error);
+    }
+    if old.shortcut != settings.shortcut {
+        let _ = app.global_shortcut().unregister(old.shortcut.as_str());
+        *state.shortcut_error.lock().map_err(|e| e.to_string())? = None;
+    }
+    changed(&app);
+    Ok(())
+}
+#[tauri::command]
+async fn export_archive(state: State<'_, Backend>, path: String) -> Result<()> {
+    let store = state.store.clone();
+    blocking(move || store.export(&PathBuf::from(path))).await
+}
+#[tauri::command]
+async fn import_archive(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    path: String,
+) -> Result<ImportResult> {
+    let store = state.store.clone();
+    let result = blocking(move || store.import(&PathBuf::from(path))).await?;
+    changed(&app);
+    Ok(result)
+}
+#[tauri::command]
+async fn copy_block(state: State<'_, Backend>, id: String, plain: bool, path: bool) -> Result<()> {
+    let native = state.native.clone();
+    blocking(move || native.copy(id, plain, path)).await
+}
+#[tauri::command]
+async fn capture_now(state: State<'_, Backend>) -> Result<()> {
+    let native = state.native.clone();
+    blocking(move || native.capture_now()).await
+}
+#[tauri::command]
+fn capture_status(state: State<'_, Backend>) -> Result<String> {
+    let capture = state
+        .native
+        .status
+        .lock()
+        .map(|value| value.clone())
+        .map_err(|e| e.to_string())?;
+    let shortcut = state.shortcut_error.lock().map_err(|e| e.to_string())?;
+    Ok(match &*shortcut {
+        Some(error) => format!("{capture} · {error}"),
+        None => capture,
+    })
+}
+fn show_main(app: &tauri::AppHandle) -> Result<()> {
+    let window = app
+        .get_webview_window("main")
+        .ok_or("Main panel is unavailable")?;
+    if let Some(side) = app.get_webview_window("side") {
+        let _ = side.hide();
+    }
+    window.show().map_err(|e| e.to_string())?;
+    window.unminimize().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())?;
+    app.emit_to("main", "panel-opened", ())
+        .map_err(|e| e.to_string())
+}
+fn show_side(app: &tauri::AppHandle, toggle: bool) -> Result<()> {
+    let window = app
+        .get_webview_window("side")
+        .ok_or("Side panel is unavailable")?;
+    if toggle && window.is_focused().unwrap_or(false) {
+        return window.hide().map_err(|e| e.to_string());
+    }
+    let anchor = editing_caret().or_else(|| {
+        app.cursor_position()
+            .ok()
+            .map(|point| SideAnchor::point(point.x as i32, point.y as i32))
+    });
+    let monitor = anchor
+        .and_then(|point| {
+            app.monitor_from_point(f64::from(point.x), f64::from(point.top))
+                .ok()
+                .flatten()
+        })
+        .or_else(|| window.current_monitor().ok().flatten())
+        .or_else(|| app.primary_monitor().ok().flatten());
+    if let Some(monitor) = monitor {
+        let area = monitor.work_area();
+        let layout = side_layout(
+            area.position.x,
+            area.position.y,
+            area.size.width,
+            area.size.height,
+            monitor.scale_factor(),
+            anchor,
+        );
+        window
+            .set_position(tauri::PhysicalPosition::new(layout.x, layout.y))
+            .map_err(|e| e.to_string())?;
+        window
+            .set_size(tauri::PhysicalSize::new(layout.width, layout.height))
+            .map_err(|e| e.to_string())?;
+    }
+    window.show().map_err(|e| e.to_string())?;
+    window.unminimize().map_err(|e| e.to_string())?;
+    window.set_focus().map_err(|e| e.to_string())?;
+    app.emit_to("side", "side-panel-opened", ())
+        .map_err(|e| e.to_string())
+}
+#[tauri::command]
+fn open_main_panel(app: tauri::AppHandle) -> Result<()> {
+    show_main(&app)
+}
+#[tauri::command]
+fn open_side_panel(app: tauri::AppHandle) -> Result<()> {
+    show_side(&app, false)
+}
+pub fn run() {
+    let mut context = tauri::generate_context!();
+    if std::env::var_os("SUPERCLIPBOARD_START_HIDDEN").is_some() {
+        for window in &mut context.config_mut().app.windows {
+            window.visible = false;
+        }
+    }
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
+            let _ = show_main(app);
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        let _ = show_side(app, true);
+                    }
+                })
+                .build(),
+        )
+        .setup(|app| {
+            let portable = std::env::current_exe()
+                .ok()
+                .and_then(|path| path.parent().map(PathBuf::from))
+                .filter(|path| path.join("portable.flag").exists())
+                .map(|path| path.join("data"));
+            let data = std::env::var_os("SUPERCLIPBOARD_DATA_DIR")
+                .map(PathBuf::from)
+                .or(portable)
+                .unwrap_or(app.path().app_data_dir()?);
+            let store = Arc::new(
+                Store::open(&data.join("history.sqlite3")).map_err(std::io::Error::other)?,
+            );
+            let shortcut = store.settings().map_err(std::io::Error::other)?.shortcut;
+            let native = Arc::new(Native::start(app.handle().clone(), store.clone()));
+            let shortcut_error = app
+                .global_shortcut()
+                .register(shortcut.as_str())
+                .err()
+                .map(|error| format!("Shortcut unavailable: {error}. Use the tray."));
+            app.manage(Backend {
+                store,
+                native,
+                shortcut_error: Mutex::new(shortcut_error),
+            });
+            let open = MenuItem::with_id(app, "open", "Open main panel", true, None::<&str>)?;
+            let side = MenuItem::with_id(app, "side", "Open side panel", true, None::<&str>)?;
+            let pause =
+                MenuItem::with_id(app, "pause", "Pause / resume capture", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&side, &open, &pause, &quit])?;
+            let mut tray = TrayIconBuilder::new()
+                .menu(&menu)
+                .tooltip("SuperClipboard")
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "open" => {
+                        let _ = show_main(app);
+                    }
+                    "side" => {
+                        let _ = show_side(app, false);
+                    }
+                    "quit" => app.exit(0),
+                    "pause" => {
+                        let backend = app.state::<Backend>();
+                        if let Ok(mut value) = backend.store.settings() {
+                            value.paused = !value.paused;
+                            let _ = backend.store.save_settings(&value);
+                            changed(app);
+                        }
+                    }
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        let _ = show_main(tray.app_handle());
+                    }
+                });
+            if let Some(icon) = app.default_window_icon() {
+                tray = tray.icon(icon.clone());
+            }
+            tray.build(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            if window.label() == "side" && matches!(event, tauri::WindowEvent::Focused(false)) {
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            query_history,
+            history_stats,
+            read_payload,
+            capture_content,
+            update_block,
+            delete_block,
+            clear_unpinned,
+            get_settings,
+            save_settings,
+            export_archive,
+            import_archive,
+            copy_block,
+            capture_now,
+            capture_status,
+            open_main_panel,
+            open_side_panel
+        ])
+        .run(context)
+        .expect("SuperClipboard failed to start");
+}
