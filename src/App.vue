@@ -5,12 +5,15 @@ import { adapter } from './adapters';
 import { bytesText, MAX_ITEM_BYTES } from './domain/history';
 import { defaults, type Block, type Capture, type Settings, type Stats } from './domain/types';
 import ImagePreview from './components/ImagePreview.vue';
+import ShortcutEditor from './components/ShortcutEditor.vue';
 
 const items = ref<Block[]>([]); const total = ref(0); const stats = ref<Stats>({ total: 0, pinned: 0, text: 0, image: 0, files: 0, bytes: 0, sources: [] });
 const preferences = ref<Settings>({ ...defaults, excludedApps: [] }); const draft = ref<Settings>({ ...defaults, excludedApps: [] });
 const ready = ref(false); const fatal = ref(''); const search = ref(''); const source = ref(''); const type = ref(''); const view = ref('all');
 const selectedId = ref(''); const selectedText = ref(''); const detailLoading = ref(false); const busy = ref(false); const captureStatus = ref('');
 const modal = ref<'settings' | 'new' | 'clear' | 'delete' | null>(null); const newText = ref(''); const toast = ref(''); const toastError = ref(false);
+const settingsError = ref(''); const shortcutRecording = ref(false);
+watch(() => draft.value.shortcut, () => { settingsError.value = ''; });
 const importInput = ref<HTMLInputElement>(); const imageInput = ref<HTMLInputElement>(); const backgroundInput = ref<HTMLInputElement>(); const searchInput = ref<HTMLInputElement>();
 const systemDark = ref(matchMedia('(prefers-color-scheme: dark)').matches); const selected = computed(() => items.value.find(item => item.id === selectedId.value));
 const title = computed(() => view.value === 'pinned' ? 'Pinned clips' : type.value === 'text' ? 'Text clips' : type.value === 'image' ? 'Images' : type.value === 'files' ? 'Files & folders' : 'All clips');
@@ -27,6 +30,7 @@ let previousFocus: HTMLElement | null = null;
 watch(modal, async (value, previous) => {
   if (value && !previous) previousFocus = document.activeElement as HTMLElement;
   if (value) closeContextMenu();
+  if (value !== 'settings') shortcutRecording.value = false;
   await nextTick();
   if (value) (document.querySelector(value === 'new' ? '.modal textarea' : '.modal button') as HTMLElement | null)?.focus();
   else previousFocus?.focus();
@@ -68,8 +72,16 @@ function reset() { search.value = ''; navigate(); }
 async function changePin(item: Block) { await action(async () => { await adapter.update(item.id, !item.pinned, item.localOnly); await refresh(); notify(item.pinned ? 'Clip unpinned' : 'Clip pinned'); }); }
 async function changeLocal(item: Block) { await action(async () => { await adapter.update(item.id, item.pinned, !item.localOnly); await refresh(); notify(item.localOnly ? 'Clip eligible for future sharing' : 'Clip kept local'); }); }
 async function copy(item: Block, plain = false, paths = false) { await action(async () => { await adapter.copy(item, plain, paths); notify(paths ? 'Paths copied' : plain ? 'Plain text copied · paste in your destination app' : 'Copied · paste in your destination app'); }); }
-function showSettings() { draft.value = { ...preferences.value, excludedApps: [...preferences.value.excludedApps] }; modal.value = 'settings'; }
-async function saveSettings() { await action(async () => { await adapter.saveSettings(draft.value); preferences.value = await adapter.settings(); modal.value = null; await refresh(); notify('Preferences saved'); }); }
+function showSettings() { settingsError.value = ''; shortcutRecording.value = false; draft.value = { ...preferences.value, excludedApps: [...preferences.value.excludedApps] }; modal.value = 'settings'; }
+async function saveSettings() {
+  if (shortcutRecording.value) return;
+  settingsError.value = '';
+  await action(async () => {
+    try { await adapter.saveSettings(draft.value); }
+    catch (error) { settingsError.value = error instanceof Error ? error.message : String(error); return; }
+    preferences.value = await adapter.settings(); modal.value = null; await refresh(); notify('Preferences saved');
+  });
+}
 async function exportArchive() { await action(async () => {
   toast.value = '';
   const result = await adapter.exportArchive();
@@ -232,6 +244,10 @@ onMounted(async () => {
 onUnmounted(() => { dispose?.(); media.removeEventListener('change', onTheme); document.removeEventListener('keydown', keydown); document.removeEventListener('paste', paste); document.removeEventListener('pointerdown', dismissContextMenu); window.removeEventListener('resize', dismissContextMenuOnResize); clearTimeout(queryTimer); clearTimeout(toastTimer); });
 </script>
 
+<style scoped>
+.settings-error{color:#b76855;font-size:14px;line-height:1.6;overflow-wrap:anywhere;margin:16px 0 0}
+</style>
+
 <template>
   <div class="workspace" :class="{ 'has-background': !!appearance.background }" :style="appearance.background.startsWith('data:image/') ? { '--background-image': `url(${appearance.background})` } : {}">
     <aside class="sidebar">
@@ -292,7 +308,7 @@ onUnmounted(() => { dispose?.(); media.removeEventListener('change', onTheme); d
     <Transition name="toast"><div v-if="toast" class="toast-message" :class="{ error: toastError }" :role="toastError ? 'alert' : 'status'"><Shield v-if="toastError" :size="17" /><CheckCircle2 v-else :size="17" />{{ toast }}<button @click="toast = ''" aria-label="Dismiss notification"><X :size="14" /></button></div></Transition>
     <div v-if="modal" class="modal-backdrop" @click.self="modal = null"><section class="modal" :class="{ 'settings-modal': modal === 'settings' }" role="dialog" aria-modal="true" :aria-label="modal === 'settings' ? 'Preferences' : modal === 'new' ? 'New clip' : 'Confirm deletion'"><header><div><span class="eyebrow">SUPERCLIPBOARD</span><h2>{{ modal === 'settings' ? 'Preferences' : modal === 'new' ? 'Create a clip' : modal === 'clear' ? 'Clear unpinned history?' : 'Delete this clip?' }}</h2></div><button class="icon-button" @click="modal = null" aria-label="Close dialog"><X :size="20" /></button></header>
       <template v-if="modal === 'new'"><p class="modal-description">Save a note, a command, or something you use often.</p><textarea v-model="newText" class="new-text" aria-label="Clip text" placeholder="Type or paste your text…" autofocus></textarea><footer class="modal-actions"><button class="secondary-button" @click="modal = null; imageInput?.click()"><Image :size="16" />Add image</button><button class="primary-button" :disabled="!newText || busy" @click="addText">Save clip</button></footer></template>
-      <template v-else-if="modal === 'settings'"><div class="settings-scroll"><h3>Appearance</h3><div class="settings-row"><div><strong>Theme</strong><p>Follow your system or choose a look.</p></div><div class="segmented"><button v-for="choice in ['system','light','dark'] as const" :key="choice" :class="{ active: draft.theme === choice }" @click="draft.theme = choice">{{ choice }}</button></div></div><div class="settings-row"><div><strong>Background image</strong><p>Resized locally to keep the panel light.</p></div><div class="button-group"><button class="secondary-button" @click="backgroundInput?.click()">Choose image</button><button v-if="draft.background" class="icon-button" @click="draft.background = ''" aria-label="Remove background"><X :size="16" /></button></div></div><h3>History</h3><div class="settings-row"><div><strong>Unpinned clip limit</strong><p>Pinned clips are always kept. Use 0 for unlimited.</p></div><input v-model.number="draft.retention" class="number-input" aria-label="Unpinned clip limit" type="number" min="0" max="100000" /></div><div class="settings-row"><div><strong>Exclude source apps</strong><p>Works when the source can be identified.</p></div><select v-model="draft.excludedApps" class="excluded-select" multiple aria-label="Excluded apps"><option v-for="app in stats.sources" :key="app.id" :value="app.id">{{ app.name }}</option></select></div><div v-if="adapter.desktop" class="settings-row"><div><strong>Global shortcut</strong><p>A conflict leaves the tray available.</p></div><input v-model="draft.shortcut" class="shortcut-input" aria-label="Global shortcut" /></div><div class="settings-row"><div><strong>Clear unpinned history</strong><p>{{ stats.total - stats.pinned }} clips · pinned clips stay.</p></div><button class="secondary-button danger-text" @click="modal = 'clear'">Clear history</button></div><div class="privacy-card"><Shield :size="19" /><p>History stays on this device. Archives are unencrypted and can contain sensitive content. LAN sharing will arrive in a later stage.</p></div></div><footer class="modal-actions"><button class="secondary-button" @click="modal = null">Cancel</button><button class="primary-button" @click="saveSettings" :disabled="busy">Save preferences</button></footer></template>
+      <template v-else-if="modal === 'settings'"><div class="settings-scroll"><h3>Appearance</h3><div class="settings-row"><div><strong>Theme</strong><p>Follow your system or choose a look.</p></div><div class="segmented"><button v-for="choice in ['system','light','dark'] as const" :key="choice" :class="{ active: draft.theme === choice }" @click="draft.theme = choice">{{ choice }}</button></div></div><div class="settings-row"><div><strong>Background image</strong><p>Resized locally to keep the panel light.</p></div><div class="button-group"><button class="secondary-button" @click="backgroundInput?.click()">Choose image</button><button v-if="draft.background" class="icon-button" @click="draft.background = ''" aria-label="Remove background"><X :size="16" /></button></div></div><h3>History</h3><div class="settings-row"><div><strong>Unpinned clip limit</strong><p>Pinned clips are always kept. Use 0 for unlimited.</p></div><input v-model.number="draft.retention" class="number-input" aria-label="Unpinned clip limit" type="number" min="0" max="100000" /></div><div class="settings-row"><div><strong>Exclude source apps</strong><p>Works when the source can be identified.</p></div><select v-model="draft.excludedApps" class="excluded-select" multiple aria-label="Excluded apps"><option v-for="app in stats.sources" :key="app.id" :value="app.id">{{ app.name }}</option></select></div><div v-if="adapter.desktop" class="settings-row"><div><strong>Global shortcut</strong><p>Opens the side panel. Save preferences to apply.</p></div><ShortcutEditor v-model="draft.shortcut" :disabled="busy" @recording="shortcutRecording = $event" /></div><div class="settings-row"><div><strong>Clear unpinned history</strong><p>{{ stats.total - stats.pinned }} clips · pinned clips stay.</p></div><button class="secondary-button danger-text" @click="modal = 'clear'">Clear history</button></div><div class="privacy-card"><Shield :size="19" /><p>History stays on this device. Archives are unencrypted and can contain sensitive content. LAN sharing will arrive in a later stage.</p></div></div><p v-if="settingsError" class="settings-error" role="alert">{{ settingsError }}</p><footer class="modal-actions"><button class="secondary-button" @click="modal = null">Cancel</button><button class="primary-button" @click="saveSettings" :disabled="busy || shortcutRecording">Save preferences</button></footer></template>
       <template v-else><p class="modal-description">{{ modal === 'clear' ? 'This removes all unpinned clips from this device. Export first if you want to keep a copy.' : 'This removes the clip and any saved content no longer used by another clip.' }} This cannot be undone.</p><footer class="modal-actions"><button class="secondary-button" @click="modal = null">Cancel</button><button class="danger-button" @click="modal === 'clear' ? clearHistory() : deleteSelected()" :disabled="busy">{{ modal === 'clear' ? 'Clear unpinned' : 'Delete clip' }}</button></footer></template>
     </section></div>
   </div>

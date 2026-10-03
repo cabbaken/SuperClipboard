@@ -14,7 +14,7 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, State,
 };
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub struct Backend {
     store: Arc<Store>,
@@ -96,21 +96,37 @@ async fn save_settings(
     settings: Settings,
 ) -> Result<()> {
     let old = state.store.settings()?;
-    if old.shortcut != settings.shortcut {
-        app.global_shortcut()
-            .register(settings.shortcut.as_str())
-            .map_err(|e| format!("Shortcut could not be registered: {e}"))?;
-    }
+    let previous = old.shortcut.parse::<Shortcut>().ok();
+    let shortcut = settings
+        .shortcut
+        .parse::<Shortcut>()
+        .map_err(|error| format!("Choose a valid global shortcut: {error}"))?;
+    let already_registered = app.global_shortcut().is_registered(shortcut);
+    let replacing = previous.map(|previous| previous.id()) != Some(shortcut.id());
+    let newly_registered = if already_registered {
+        false
+    } else {
+        match app.global_shortcut().register(shortcut) {
+            Ok(()) => true,
+            // A failed startup shortcut must not prevent saving unrelated preferences.
+            Err(_) if !replacing => false,
+            Err(error) => {
+                return Err(format!("Shortcut could not be registered. It may be used by another app or the system. Choose another combination. ({error})"));
+            }
+        }
+    };
     let store = state.store.clone();
     let preferences = settings.clone();
     if let Err(error) = blocking(move || store.save_settings(&preferences)).await {
-        if old.shortcut != settings.shortcut {
-            let _ = app.global_shortcut().unregister(settings.shortcut.as_str());
+        if newly_registered {
+            let _ = app.global_shortcut().unregister(shortcut);
         }
         return Err(error);
     }
-    if old.shortcut != settings.shortcut {
-        let _ = app.global_shortcut().unregister(old.shortcut.as_str());
+    if let Some(previous) = previous.filter(|previous| previous.id() != shortcut.id()) {
+        let _ = app.global_shortcut().unregister(previous);
+    }
+    if already_registered || newly_registered {
         *state.shortcut_error.lock().map_err(|e| e.to_string())? = None;
     }
     changed(&app);
