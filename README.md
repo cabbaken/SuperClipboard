@@ -44,7 +44,7 @@ The side panel opens beside the editing caret on Windows when the active app exp
 
 Closing either desktop window hides it. Choose **Quit** from the tray menu to stop capture and exit. Use **Ctrl+Enter** (Cmd+Enter on macOS) to copy the selected clip as plain text when it has a text representation. Right-click a clip for Copy, Copy plain text, and Pin/Unpin; the main panel also offers Delete. Image clips show thumbnails directly in the list. Theme changes preview immediately in Preferences; Save preferences keeps the choice, and Cancel restores the saved appearance.
 
-**Change the global shortcut:** open Preferences in the main panel, click the current shortcut, and press the new key combination. Include Ctrl, Alt, or the Windows/Command key. Click **Save preferences** to apply it immediately; Cancel keeps the saved shortcut. **Reset default** restores Ctrl/Cmd+Shift+Space. If registration fails, Preferences stays open with an error and the previous working shortcut stays active.
+**Change the global shortcut:** open Preferences in the main panel, click the current shortcut, and press the new key combination. Include Ctrl, Alt, or the Windows/Command key. For combinations such as Alt+Space that open a native window menu during recording, click **Type shortcut** and enter the text `Alt+Space` instead. Click **Save preferences** to apply it immediately; Cancel keeps the saved shortcut. **Reset default** restores Ctrl/Cmd+Shift+Space. If registration fails, Preferences stays open with an error and the previous working shortcut stays active.
 
 Both panels support Ctrl/Cmd+K for search and arrow keys to browse results. The main panel also supports Ctrl/Cmd+N for a new clip and Ctrl/Cmd+, for preferences.
 

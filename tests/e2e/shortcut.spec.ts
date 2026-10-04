@@ -87,3 +87,54 @@ test('recorded Enter does not reactivate recording or save preferences accidenta
   await expect(editor(page)).toHaveText('Ctrl + Enter'); await expect(editor(page)).toHaveAttribute('aria-pressed', 'false');
   expect(await saves(page)).toHaveLength(0); await expect(page.getByRole('dialog')).toBeVisible();
 });
+
+test('typed Alt+Space is saved without recording and persists after reload', async ({ page }) => {
+  await desktop(page); await openPreferences(page);
+  await page.getByRole('button', { name: 'Type shortcut', exact: true }).click();
+  const text = page.getByRole('textbox', { name: 'Global shortcut text' });
+  await expect(text).toBeFocused(); await expect(text).toHaveValue('CommandOrControl+Shift+Space');
+  await text.fill('Alt+Space'); await expect(editor(page)).toHaveText('Alt + Space');
+  await expect(editor(page)).toHaveAttribute('aria-pressed', 'false');
+  await page.keyboard.press('Enter'); expect(await saves(page)).toHaveLength(0);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.getByRole('button', { name: 'Save preferences' }).click();
+  expect((await saves(page))[0].args.settings.shortcut).toBe('Alt+Space');
+  await page.reload(); await openPreferences(page); await expect(editor(page)).toHaveText('Alt + Space');
+  await page.getByRole('button', { name: 'Type shortcut', exact: true }).click();
+  await expect(text).toHaveValue('Alt+Space');
+});
+
+test('manual entry supports cancel, reset, and switching back to recording', async ({ page }) => {
+  await desktop(page); await openPreferences(page);
+  await page.getByRole('button', { name: 'Type shortcut', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Global shortcut text' }).fill('Alt+Space');
+  await page.keyboard.press('Escape'); await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect(await saves(page)).toHaveLength(0); await openPreferences(page);
+  await expect(editor(page)).toHaveText('Ctrl + Shift + Space');
+  await page.getByRole('button', { name: 'Type shortcut', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Global shortcut text' }).fill('Alt+Space');
+  await page.getByRole('button', { name: 'Reset default' }).click();
+  await expect(page.getByRole('textbox', { name: 'Global shortcut text' })).toHaveCount(0);
+  await expect(editor(page)).toHaveText('Ctrl + Shift + Space');
+  await page.getByRole('button', { name: 'Type shortcut', exact: true }).click();
+  await editor(page).click(); await page.keyboard.press('Control+Shift+j');
+  await expect(editor(page)).toHaveText('Ctrl + Shift + J');
+  await expect(page.getByRole('textbox', { name: 'Global shortcut text' })).toHaveCount(0);
+});
+
+test('typed shortcut errors remain in Preferences and editing permits a retry', async ({ page }) => {
+  await desktop(page); await openPreferences(page);
+  await page.getByRole('button', { name: 'Type shortcut', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Global shortcut text' }).fill('Alt+Space');
+  await page.evaluate(() => { (window as any).__shortcutFixture.failSave = true; });
+  await page.getByRole('button', { name: 'Save preferences' }).click();
+  await expect(page.getByRole('alert')).toContainText('Shortcut could not be registered');
+  await expect(page.getByRole('dialog')).toBeVisible();
+  expect(await page.evaluate(() => localStorage.getItem('shortcut-test-settings'))).toBeNull();
+  await page.getByRole('textbox', { name: 'Global shortcut text' }).fill('Alt+Shift+Space');
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await page.evaluate(() => { (window as any).__shortcutFixture.failSave = false; });
+  await page.getByRole('button', { name: 'Save preferences' }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  expect((await saves(page))[1].args.settings.shortcut).toBe('Alt+Shift+Space');
+});
