@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `env/build/SuperClipboard-0.1.0-windows-x64.zip` into a writable folder, then run `superclipboard.exe`. Keep these files together:
+Extract `env/build/SuperClipboard-0.1.1-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.1.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.0-windows-x64/
-  superclipboard.exe
+SuperClipboard-0.1.1-windows-x64/
+  SuperClipboard-0.1.1.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -136,7 +136,11 @@ Other commands:
 .\scripts\dev.ps1 -Test         # TypeScript and Rust storage tests
 ```
 
-The release executable is written to `env/target/release/superclipboard.exe`. Run `scripts/package.ps1` after the build to create the portable directory, ZIP, and SHA-256 checksum in `env/build/`. Building alone does not create a signed installer.
+The release executable is written to `env/target/release/SuperClipboard-0.1.1.exe`. Run `scripts/package.ps1` after the build to create `env/build/SuperClipboard-0.1.1-windows-x64/`, its ZIP, and a SHA-256 checksum. Packages contain program files only. The packager checks the executable's embedded version and refuses to overwrite an existing release folder or archive. Building alone does not create a signed installer.
+
+Use a new version number for each distributed build. Before the next release, run `pnpm version:set 0.1.2`, then build and package again. This updates the JavaScript, Rust, Tauri, Cargo lockfile, and executable name together. `pnpm version:check` verifies they agree, and desktop builds run this check automatically.
+
+To update an existing portable installation, quit from the tray, copy the new executable and support files into the existing folder, and start the new versioned executable. Keep the existing `data/` folder. Older releases are left in place; exporting history is the supported way to create a database backup.
 
 ### macOS and Linux
 

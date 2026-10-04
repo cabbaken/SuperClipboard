@@ -1,41 +1,53 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$version = (Get-Content -LiteralPath (Join-Path $projectRoot 'package.json') -Raw | ConvertFrom-Json).version
-if ($version -notmatch '^\d+\.\d+\.\d+([.-][A-Za-z0-9.-]+)?$') { throw 'Invalid package version.' }
+& node (Join-Path $PSScriptRoot 'version.mjs') check
+if ($LASTEXITCODE -ne 0) { throw 'Release versions do not match.' }
+$config = Get-Content -LiteralPath (Join-Path $projectRoot 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
+$version = $config.version
+$executableName = "$($config.mainBinaryName).exe"
 $release = Join-Path $projectRoot 'env/target/release'
 $packageName = "SuperClipboard-$version-windows-x64"
 $destination = Join-Path $projectRoot "env/build/$packageName"
-foreach ($filename in @('superclipboard.exe', 'WebView2Loader.dll')) {
+$archive = Join-Path $projectRoot "env/build/$packageName.zip"
+foreach ($path in @($destination, $archive, "$archive.sha256")) {
+  if (Test-Path -LiteralPath $path) { throw "Release already exists: $path. Use a new version number for the next release." }
+}
+foreach ($filename in @($executableName, 'WebView2Loader.dll')) {
   if (!(Test-Path -LiteralPath (Join-Path $release $filename))) { throw "Missing $filename. Run scripts/dev.ps1 -Build first." }
 }
-New-Item -ItemType Directory -Force -Path $destination | Out-Null
-Copy-Item -LiteralPath (Join-Path $release 'superclipboard.exe') -Destination $destination
+$executable = Get-Item -LiteralPath (Join-Path $release $executableName)
+if ($executable.VersionInfo.ProductVersion -ne $version -or $executable.VersionInfo.FileVersion -ne $version) {
+  throw "Executable version does not match $version. Rebuild before packaging."
+}
+# Create a fresh folder so a user's portable history is never included in a release.
+New-Item -ItemType Directory -Path $destination | Out-Null
+Copy-Item -LiteralPath $executable.FullName -Destination (Join-Path $destination $executableName)
 Copy-Item -LiteralPath (Join-Path $release 'WebView2Loader.dll') -Destination $destination
 [IO.File]::WriteAllText((Join-Path $destination 'portable.flag'), '')
-$instructions = @'
-SuperClipboard 0.1.0 - Windows x64 portable prototype
+$instructions = @"
+SuperClipboard $version - Windows x64 portable
 
-Extract this entire directory into a writable folder, then run superclipboard.exe.
+Extract this directory into a writable folder, then run $executableName.
 Keep WebView2Loader.dll and portable.flag beside the executable.
-Microsoft Edge WebView2 Runtime is required (normally already installed on Windows).
+Microsoft Edge WebView2 Runtime is required.
 
-History is saved in data/history.sqlite3 beside the executable. Move the whole
-directory to move the app and its history. Quit from the tray before moving it.
-Ctrl+Shift+Space opens the panel. Closing the window leaves capture running.
-Use the tray menu's Quit command to exit. Select a clip, Copy, then paste in your app.
+To update an existing portable installation, quit from the tray, copy the new
+program files into the existing folder, and run $executableName. Keep the data
+folder. This archive contains program files only; earlier builds remain in place.
 
-Export creates one .scclip SQLite archive. Import merges it with your history.
-Archives and the local database are unencrypted. File and folder clips contain
-references, not file contents; those paths must still be available on this computer.
+The default Ctrl+Shift+Space opens the compact side panel. Click a clip or press
+Enter to copy and close. Ctrl+Enter copies plain text. Escape dismisses the panel.
+Use Open main panel for the full library, Preferences, and archive tools.
+In Preferences, record a global shortcut or use Type shortcut for combinations
+such as Alt+Space. Save preferences applies it; Cancel keeps the saved shortcut.
+Choose Quit from the tray menu to stop capture and exit.
 
-This Stage 1 prototype includes local history, text/images/file references, search,
-pins, app filters, themes/backgrounds, pause/exclusions, and archive import/export.
-LAN sharing, network file transfer, native mobile apps, and automatic paste are future work.
-See the source README.md for setup, platform limitations, and validation coverage.
-'@
+History is saved in data/history.sqlite3 beside the executable. Use Export history
+to create a single .scclip archive while the app runs. Import merges history.
+Archives are unencrypted. File/folder clips reference the original locations.
+"@
 [IO.File]::WriteAllText((Join-Path $destination 'README.txt'), $instructions, [Text.UTF8Encoding]::new($false))
-$archive = Join-Path $projectRoot "env/build/$packageName.zip"
-Compress-Archive -LiteralPath $destination -DestinationPath $archive -Force
+Compress-Archive -LiteralPath $destination -DestinationPath $archive
 $checksum = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$archive.sha256", "$checksum  $packageName.zip`n", [Text.UTF8Encoding]::new($false))
 Write-Host "Portable package: $archive"
