@@ -245,7 +245,7 @@ onUnmounted(() => { dispose?.(); media.removeEventListener('change', onTheme); d
 </script>
 
 <style scoped>
-.settings-error{color:#b76855;font-size:14px;line-height:1.6;overflow-wrap:anywhere;margin:16px 0 0}
+.settings-error{color:var(--error);font-size:14px;line-height:1.6;overflow-wrap:anywhere;margin:16px 0 0}
 </style>
 
 <template>
