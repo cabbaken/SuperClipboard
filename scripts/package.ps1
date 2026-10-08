@@ -37,6 +37,8 @@ folder. This archive contains program files only; earlier builds remain in place
 
 The default Ctrl+Shift+Space opens the compact side panel. Click a clip or press
 Enter to copy and close. Ctrl+Enter copies plain text. Escape dismisses the panel.
+Both panels show saved PNG sizes and file sizes recorded when copied. Unavailable
+sizes are labeled; totals with unknown file or folder sizes are marked partial.
 Use Open main panel for the full library, Preferences, and archive tools.
 In Preferences, record a global shortcut or use Type shortcut for combinations
 such as Alt+Space. Save preferences applies it; Cancel keeps the saved shortcut.

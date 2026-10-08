@@ -27,6 +27,7 @@ export interface Block {
   localOnly: boolean;
   textHash: string | null;
   imageHash: string | null;
+  imageSize: number | null;
   htmlHash: string | null;
   rtfHash: string | null;
   files: FileRef[];

@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Clipboard, Search, Pin, FileText, Image, Files, PanelLeftOpen, MoreHorizontal, Copy, X, LoaderCircle } from 'lucide-vue-next';
 import { adapter } from './adapters';
 import { defaults, type Block, type Settings } from './domain/types';
+import { blockSizeLabel, fileSizeLabel } from './domain/format';
 import ImagePreview from './components/ImagePreview.vue';
 import './side-panel.css';
 
@@ -149,8 +150,8 @@ onUnmounted(() => { version++; dispose?.(); clearTimeout(timer); media.removeEve
       <article v-for="item in items" :key="item.id" :id="`side-clip-${item.id}`" class="side-clip" :class="{ selected: selectedId === item.id }" :aria-current="selectedId === item.id ? 'true' : undefined" @contextmenu.prevent="showMenu($event, item)">
         <div class="side-card-top"><component :is="icon(item)" :size="15" /><span>{{ item.sourceName }}</span><time>{{ formatDate(item) }}</time><button class="side-pin icon-button" :class="{ pinned: item.pinned }" @click.stop="pin(item)" :aria-label="item.pinned ? 'Unpin clip' : 'Pin clip'" :disabled="busy"><Pin :size="14" :fill="item.pinned ? 'currentColor' : 'none'" /></button><button class="icon-button" @click.stop="showMenu($event, item)" aria-label="More clip actions" :disabled="busy"><MoreHorizontal :size="16" /></button></div>
         <button class="side-copy" :aria-label="`Copy clip: ${item.preview || item.kind}`" @focus="selectedId = item.id" @click="copy(item)" :disabled="busy || (!adapter.desktop && item.kind === 'files')">
-          <ImagePreview v-if="item.imageHash" :hash="item.imageHash" thumbnail /><p v-else class="side-text" :class="{ files: item.kind === 'files' }">{{ item.preview || 'Empty text' }}</p>
-          <span class="side-card-kind">{{ item.kind === 'files' ? `${item.files.length} files & folders` : item.kind === 'image' ? 'Image' : 'Text' }}<span v-if="selectedId === item.id"><Copy :size="12" />Enter to copy</span></span>
+          <ImagePreview v-if="item.imageHash" :hash="item.imageHash" thumbnail /><p v-else class="side-text" :class="{ files: item.kind === 'files' }">{{ item.kind === 'files' ? item.files.slice(0, 3).map(file => `${file.name} · ${fileSizeLabel(file)}`).join('\n') : item.preview || 'Empty text' }}</p>
+          <span class="side-card-kind"><span>{{ item.kind === 'files' ? `${item.files.length} files & folders` : item.kind === 'image' ? 'Image' : 'Text' }}<span v-if="item.kind !== 'text'" class="clip-size" title="Saved PNG size or file sizes recorded when copied. Folder contents are not measured."> · {{ blockSizeLabel(item) }}</span></span><span v-if="selectedId === item.id" class="side-copy-hint"><Copy :size="12" />Enter to copy</span></span>
         </button>
       </article>
       <button v-if="items.length < total" class="load-more" @click="refresh(true)" :disabled="busy">Load more clips</button>

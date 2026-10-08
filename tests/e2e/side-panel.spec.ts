@@ -132,9 +132,11 @@ test('browser side preview uses the same saved history and inline images', async
   const image = await page.evaluate(async () => { const canvas = document.createElement('canvas'); canvas.width = 160; canvas.height = 70; const ctx = canvas.getContext('2d')!; ctx.fillStyle = '#45715b'; ctx.fillRect(0, 0, 160, 70); return [...new Uint8Array(await (await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!), 'image/png'))).arrayBuffer())]; });
   await page.locator('input[type=file][accept="image/png,image/jpeg,image/webp,image/gif"]').setInputFiles({ name: 'image.png', mimeType: 'image/png', buffer: Buffer.from(image) });
   await expect(page.locator('.clip-card')).toHaveCount(2);
+  await expect(page.locator('.clip-card').first().locator('.clip-size')).toHaveText(`${image.length} B`);
   await page.setViewportSize({ width: 400, height: 540 }); await page.goto('/?panel=side');
   await expect(page.locator('.side-clip')).toHaveCount(2);
   await expect(page.getByAltText('Clipboard image thumbnail')).toBeVisible();
+  await expect(page.locator('.side-clip').first().locator('.clip-size')).toContainText(`${image.length} B`);
   await expect(page.getByRole('button', { name: 'Copy clip: Shared history between panels', exact: true })).toBeVisible();
   await page.getByRole('textbox', { name: 'Search clips' }).focus(); await page.keyboard.press('Control+Enter');
   await expect(page.getByRole('main', { name: 'Side panel' })).toBeVisible();

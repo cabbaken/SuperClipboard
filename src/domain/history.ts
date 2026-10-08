@@ -33,6 +33,7 @@ function block(row: Row): Block {
     observedAt: Number(row.observed_at), provenance: row.provenance as Block['provenance'], sourceId: String(row.source_id),
     sourceName: String(row.source_name), attribution: row.attribution as Block['attribution'], kind: row.kind as Block['kind'],
     preview: String(row.preview), textHash: row.text_hash as string | null, imageHash: row.image_hash as string | null,
+    imageSize: row.image_size == null ? null : Number(row.image_size),
     htmlHash: row.html_hash as string | null, rtfHash: row.rtf_hash as string | null, files: JSON.parse(String(row.files_json)),
     pinned: row.pinned === 1, localOnly: row.local_only === 1, updatedAt: Number(row.updated_at),
   };
@@ -117,7 +118,7 @@ export class History {
     if (input.pinned) where.push('pinned=1');
     const clause = where.length ? ' WHERE ' + where.join(' AND ') : '';
     const total = Number(rows(this.db, 'SELECT COUNT(*) AS n FROM events' + clause, params)[0].n);
-    return { total, blocks: rows(this.db, `SELECT ${columns.replace('search_text', "'' AS search_text")} FROM events${clause} ORDER BY COALESCE(captured_at,observed_at) DESC,id DESC LIMIT ? OFFSET ?`, [...params, Math.min(100, Math.max(1, input.limit)), Math.max(0, input.offset)]).map(block) };
+    return { total, blocks: rows(this.db, `SELECT ${columns.replace('search_text', "'' AS search_text")},(SELECT length(bytes) FROM payloads WHERE hash=events.image_hash) AS image_size FROM events${clause} ORDER BY COALESCE(captured_at,observed_at) DESC,id DESC LIMIT ? OFFSET ?`, [...params, Math.min(100, Math.max(1, input.limit)), Math.max(0, input.offset)]).map(block) };
   }
   stats(): Stats {
     const result: Stats = { total: 0, pinned: 0, text: 0, image: 0, files: 0, bytes: 0, sources: [] };

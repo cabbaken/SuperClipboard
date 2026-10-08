@@ -38,6 +38,8 @@ fn image_and_ordered_files_roundtrip() {
     assert_eq!(block.kind, "files");
     assert_eq!(block.files[0].name, "photo.png");
     assert!(block.files[1].directory);
+    assert_eq!(block.image_size, Some(png.len() as u64));
+    assert_eq!(other.block(&block.id).unwrap().image_size, block.image_size);
     assert_eq!(
         other.payload(block.image_hash.as_ref().unwrap()).unwrap(),
         png
@@ -80,6 +82,7 @@ fn deduplicate_payloads_preserve_events_and_search_full_content() {
     assert_eq!(page.total, 2);
     assert_ne!(page.blocks[0].id, page.blocks[1].id);
     assert_eq!(page.blocks[0].text_hash, page.blocks[1].text_hash);
+    assert_eq!(page.blocks[0].image_size, None);
     assert_eq!(
         store.stats().unwrap().bytes,
         "build failed 中文 ::".len() as i64

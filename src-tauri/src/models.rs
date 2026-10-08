@@ -39,6 +39,7 @@ pub struct Block {
     pub preview: String,
     pub text_hash: Option<String>,
     pub image_hash: Option<String>,
+    pub image_size: Option<u64>,
     pub html_hash: Option<String>,
     pub rtf_hash: Option<String>,
     pub files: Vec<FileRef>,

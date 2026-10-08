@@ -18,12 +18,12 @@ describe('history and portable archives', () => {
     const first = history(); const files = [{ path: 'D:\\Images\\photo.png', name: 'photo.png', directory: false }, { path: 'D:\\Notes', name: 'Notes', directory: true }];
     await first.capture({ ...capture('photo.png'), image: Array.from(image), files });
     const second = history(); await second.importArchive(first.archive()); const item = second.query(query({ kind: 'files' })).blocks[0];
-    expect(item.files).toEqual(files); expect(item.imageHash).not.toBeNull(); expect(second.payload(item.imageHash!)).toEqual(new Uint8Array(image));
+    expect(item.files).toEqual(files); expect(item.imageHash).not.toBeNull(); expect(item.imageSize).toBe(image.length); expect(second.payload(item.imageHash!)).toEqual(new Uint8Array(image));
   });
   it('retains separate equal-copy events and stores their payload only once', async () => {
     const db = history(); await db.capture(capture('build failed', 'terminal')); await db.capture(capture('build failed', 'browser'));
     const page = db.query(query()); expect(page.total).toBe(2); expect(page.blocks[0].id).not.toBe(page.blocks[1].id);
-    expect(page.blocks[0].textHash).toBe(page.blocks[1].textHash); expect(db.stats().bytes).toBe(textBytes('build failed').length);
+    expect(page.blocks[0].textHash).toBe(page.blocks[1].textHash); expect(page.blocks[0].imageSize).toBeNull(); expect(db.stats().bytes).toBe(textBytes('build failed').length);
     expect(db.query(query({ source: 'terminal' })).total).toBe(1);
   });
   it('searches full content with literal short Unicode and punctuation matches and AND filters', async () => {

@@ -52,6 +52,7 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Block> {
         preview: row.get(9)?,
         text_hash: row.get(11)?,
         image_hash: row.get(12)?,
+        image_size: None,
         html_hash: row.get(13)?,
         rtf_hash: row.get(14)?,
         files,
@@ -59,6 +60,11 @@ fn from_row(row: &Row<'_>) -> rusqlite::Result<Block> {
         local_only: row.get(17)?,
         updated_at: row.get(18)?,
     })
+}
+fn from_display_row(row: &Row<'_>) -> rusqlite::Result<Block> {
+    let mut block = from_row(row)?;
+    block.image_size = row.get(19)?;
+    Ok(block)
 }
 fn insert_event(conn: &Connection, block: &Block, search: &str) -> Result<()> {
     conn.execute(
@@ -320,6 +326,7 @@ impl Store {
             preview: preview(&label),
             text_hash: hashes[0].clone(),
             image_hash: hashes[1].clone(),
+            image_size: None,
             html_hash: hashes[2].clone(),
             rtf_hash: hashes[3].clone(),
             files,
@@ -364,7 +371,7 @@ impl Store {
             )
             .map_err(err)?;
         let display_columns = COLUMNS.replace("search_text", "'' AS search_text");
-        let mut stmt = conn.prepare(&format!("SELECT {display_columns} FROM events {filter} ORDER BY COALESCE(captured_at,observed_at) DESC,id DESC LIMIT ?5 OFFSET ?6")).map_err(err)?;
+        let mut stmt = conn.prepare(&format!("SELECT {display_columns},(SELECT length(bytes) FROM payloads WHERE hash=events.image_hash) AS image_size FROM events {filter} ORDER BY COALESCE(captured_at,observed_at) DESC,id DESC LIMIT ?5 OFFSET ?6")).map_err(err)?;
         let blocks = stmt
             .query_map(
                 params![
@@ -375,7 +382,7 @@ impl Store {
                     query.limit.clamp(1, 100),
                     query.offset
                 ],
-                from_row,
+                from_display_row,
             )
             .map_err(err)?
             .collect::<std::result::Result<Vec<_>, _>>()
@@ -386,11 +393,11 @@ impl Store {
         self.lock()?
             .query_row(
                 &format!(
-                    "SELECT {} FROM events WHERE id=?1",
+                    "SELECT {},(SELECT length(bytes) FROM payloads WHERE hash=events.image_hash) AS image_size FROM events WHERE id=?1",
                     COLUMNS.replace("search_text", "'' AS search_text")
                 ),
                 [id],
-                from_row,
+                from_display_row,
             )
             .map_err(err)
     }
