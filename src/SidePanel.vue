@@ -9,6 +9,8 @@ import './side-panel.css';
 
 const items = ref<Block[]>([]); const total = ref(0); const ready = ref(false); const busy = ref(false);
 const search = ref(''); const pinned = ref(false); const selectedId = ref(''); const message = ref('');
+const loadMoreSelected = ref(false); const loadingMore = ref(false); const loadMoreButton = ref<HTMLButtonElement>();
+const hasMore = computed(() => items.value.length < total.value);
 const preferences = ref<Settings>({ ...defaults, excludedApps: [] }); const searchInput = ref<HTMLInputElement>();
 const media = matchMedia('(prefers-color-scheme: dark)'); const systemDark = ref(media.matches);
 const theme = computed(() => preferences.value.theme === 'system' ? (systemDark.value ? 'dark' : 'light') : preferences.value.theme);
@@ -28,17 +30,19 @@ async function refresh(append = false) {
       adapter.query({ text: search.value, source: '', kind: '', pinned: pinned.value, offset: append ? items.value.length : 0, limit: 50 }),
       adapter.settings(),
     ]);
-    if (current !== version) return;
+    if (current !== version) return false;
     items.value = append ? [...items.value, ...page.blocks] : page.blocks;
     total.value = page.total; preferences.value = settings;
-    if (!items.value.some(item => item.id === selectedId.value)) selectedId.value = items.value[0]?.id ?? '';
+    if (!append) loadMoreSelected.value = false;
+    if (!loadMoreSelected.value && !items.value.some(item => item.id === selectedId.value)) selectedId.value = items.value[0]?.id ?? '';
     if (menu.value) {
       const item = items.value.find(item => item.id === menu.value!.item.id);
       if (item) menu.value.item = item; else closeMenu();
     }
-  } catch (error) { if (current === version) message.value = errorText(error); }
+    return true;
+  } catch (error) { if (current === version) message.value = errorText(error); return false; }
 }
-watch([search, pinned], () => { closeMenu(); clearTimeout(timer); timer = setTimeout(() => { void refresh(); }, 100); });
+watch([search, pinned], () => { closeMenu(); loadMoreSelected.value = false; clearTimeout(timer); timer = setTimeout(() => { void refresh(); }, 100); });
 watch(theme, value => { document.documentElement.dataset.theme = value; }, { immediate: true });
 async function action(task: () => Promise<void>) {
   if (busy.value) return;
@@ -54,8 +58,34 @@ async function pin(item: Block) {
 }
 async function openMain() { await action(() => adapter.openMain()); }
 async function dismiss() { closeMenu(); await action(() => adapter.hide()); }
+function selectClip(item: Block) { loadMoreSelected.value = false; selectedId.value = item.id; }
+function selectLoadMore() { selectedId.value = ''; loadMoreSelected.value = true; }
+async function focusSelection(focus = true) {
+  await nextTick();
+  const card = document.getElementById(`side-clip-${selectedId.value}`);
+  const element = loadMoreSelected.value ? loadMoreButton.value : card;
+  element?.scrollIntoView({ block: 'nearest' });
+  if (focus) {
+    if (loadMoreSelected.value) loadMoreButton.value?.focus({ preventScroll: true });
+    else card?.querySelector<HTMLButtonElement>('.side-copy')?.focus({ preventScroll: true });
+  }
+}
+async function loadMore() {
+  if (busy.value || loadingMore.value || !hasMore.value) return;
+  loadingMore.value = true; message.value = '';
+  const offset = items.value.length;
+  const loaded = await refresh(true);
+  loadingMore.value = false;
+  if (loaded && loadMoreSelected.value) {
+    const item = items.value[offset] ?? items.value.at(-1);
+    if (item) selectClip(item); else loadMoreSelected.value = false;
+    await focusSelection();
+  } else if (!loaded && loadMoreSelected.value) {
+    await focusSelection();
+  }
+}
 async function opened() {
-  closeMenu(); message.value = ''; search.value = ''; pinned.value = false; selectedId.value = '';
+  closeMenu(); message.value = ''; search.value = ''; pinned.value = false; selectedId.value = ''; loadMoreSelected.value = false;
   clearTimeout(timer); await refresh(); await nextTick(); searchInput.value?.focus();
 }
 function closeMenu(restoreFocus = false) {
@@ -64,7 +94,7 @@ function closeMenu(restoreFocus = false) {
   if (restoreFocus && item) document.querySelector<HTMLButtonElement>(`#side-clip-${item.id} .side-copy`)?.focus();
 }
 async function showMenu(event: MouseEvent | KeyboardEvent, item: Block) {
-  selectedId.value = item.id;
+  selectClip(item);
   const card = document.getElementById(`side-clip-${item.id}`);
   const rect = card?.getBoundingClientRect();
   menu.value = { item, x: event instanceof MouseEvent ? event.clientX : (rect?.left ?? 0) + 16, y: event instanceof MouseEvent ? event.clientY : (rect?.top ?? 0) + 32, scrollTop: card?.closest('.side-list')?.scrollTop ?? 0 };
@@ -106,14 +136,18 @@ function keydown(event: KeyboardEvent) {
   }
   if (['ArrowUp', 'ArrowDown'].includes(event.key)) {
     event.preventDefault();
-    const index = items.value.findIndex(item => item.id === selectedId.value);
-    const next = Math.max(0, Math.min(items.value.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
-    selectedId.value = items.value[next]?.id ?? '';
-    nextTick(() => {
-      const nextCard = document.getElementById(`side-clip-${selectedId.value}`);
-      nextCard?.scrollIntoView({ block: 'nearest' });
-      if (event.target !== searchInput.value) nextCard?.querySelector<HTMLButtonElement>('.side-copy')?.focus();
-    });
+    if (loadingMore.value) return;
+    const index = loadMoreSelected.value ? items.value.length : items.value.findIndex(item => item.id === selectedId.value);
+    const next = Math.max(0, Math.min(items.value.length - (hasMore.value ? 0 : 1), index + (event.key === 'ArrowDown' ? 1 : -1)));
+    if (next === items.value.length && hasMore.value) selectLoadMore();
+    else if (items.value[next]) selectClip(items.value[next]);
+    void focusSelection(loadMoreSelected.value || event.target !== searchInput.value);
+    return;
+  }
+  if (event.key === 'Enter' && loadMoreSelected.value && (event.target === loadMoreButton.value || !(event.target as HTMLElement)?.closest('button'))) {
+    event.preventDefault();
+    if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && !event.repeat) void loadMore();
+    return;
   }
   if (event.key === 'Enter' && selected.value && !event.altKey && !event.shiftKey) {
     const plain = event.ctrlKey || event.metaKey;
@@ -149,14 +183,14 @@ onUnmounted(() => { version++; dispose?.(); clearTimeout(timer); media.removeEve
       <div v-else-if="!items.length" class="side-empty"><Clipboard :size="28" /><h2>{{ search ? 'No matching clips' : pinned ? 'No pinned clips yet' : 'Your clipboard is ready' }}</h2><p>{{ search ? 'Try a different search.' : pinned ? 'Pin clips you use often.' : 'Copy something to find it here.' }}</p><button class="secondary-button" @click="openMain">Open main panel</button></div>
       <article v-for="item in items" :key="item.id" :id="`side-clip-${item.id}`" class="side-clip" :class="{ selected: selectedId === item.id }" :aria-current="selectedId === item.id ? 'true' : undefined" @contextmenu.prevent="showMenu($event, item)">
         <div class="side-card-top"><component :is="icon(item)" :size="15" /><span>{{ item.sourceName }}</span><time>{{ formatDate(item) }}</time><button class="side-pin icon-button" :class="{ pinned: item.pinned }" @click.stop="pin(item)" :aria-label="item.pinned ? 'Unpin clip' : 'Pin clip'" :disabled="busy"><Pin :size="14" :fill="item.pinned ? 'currentColor' : 'none'" /></button><button class="icon-button" @click.stop="showMenu($event, item)" aria-label="More clip actions" :disabled="busy"><MoreHorizontal :size="16" /></button></div>
-        <button class="side-copy" :aria-label="`Copy clip: ${item.preview || item.kind}`" @focus="selectedId = item.id" @click="copy(item)" :disabled="busy || (!adapter.desktop && item.kind === 'files')">
+        <button class="side-copy" :aria-label="`Copy clip: ${item.preview || item.kind}`" @focus="selectClip(item)" @click="copy(item)" :disabled="busy || (!adapter.desktop && item.kind === 'files')">
           <ImagePreview v-if="item.imageHash" :hash="item.imageHash" thumbnail /><p v-else class="side-text" :class="{ files: item.kind === 'files' }">{{ item.kind === 'files' ? item.files.slice(0, 3).map(file => `${file.name} · ${fileSizeLabel(file)}`).join('\n') : item.preview || 'Empty text' }}</p>
           <span class="side-card-kind"><span>{{ item.kind === 'files' ? `${item.files.length} files & folders` : item.kind === 'image' ? 'Image' : 'Text' }}<span v-if="item.kind !== 'text'" class="clip-size" title="Saved PNG size or file sizes recorded when copied. Folder contents are not measured."> · {{ blockSizeLabel(item) }}</span></span><span v-if="selectedId === item.id" class="side-copy-hint"><Copy :size="12" />Enter to copy</span></span>
         </button>
       </article>
-      <button v-if="items.length < total" class="load-more" @click="refresh(true)" :disabled="busy">Load more clips</button>
+      <button v-if="hasMore" ref="loadMoreButton" class="load-more" :class="{ selected: loadMoreSelected }" :aria-current="loadMoreSelected ? 'true' : undefined" :aria-busy="loadingMore" @focus="selectLoadMore" @click="loadMore" :disabled="busy || loadingMore">Load more clips</button>
     </section>
-    <footer class="side-footer"><span><kbd>↵</kbd> Copy</span><span><kbd>{{ modifier }} ↵</kbd> Plain text</span><LoaderCircle v-if="busy" :size="14" /><span v-else class="side-capture">{{ preferences.paused ? 'Capture paused' : '↑ ↓ Browse' }}</span></footer>
+    <footer class="side-footer"><span><kbd>↵</kbd> {{ loadMoreSelected ? 'Load more' : 'Copy' }}</span><span><kbd>{{ modifier }} ↵</kbd> Plain text</span><LoaderCircle v-if="busy || loadingMore" :size="14" /><span v-else class="side-capture">{{ preferences.paused ? 'Capture paused' : '↑ ↓ Browse' }}</span></footer>
     <div v-if="menu" ref="menuElement" class="clip-context-menu" role="menu" aria-label="Clip actions" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @contextmenu.prevent>
       <button role="menuitem" @click="menuAction(item => copy(item))" :disabled="busy || (!adapter.desktop && menu.item.kind === 'files')"><Copy :size="16" />Copy<kbd>↵</kbd></button>
       <button v-if="menu.item.textHash" role="menuitem" @click="menuAction(item => copy(item, true))" :disabled="busy"><FileText :size="16" />Copy plain text<kbd>{{ modifier }} ↵</kbd></button>
