@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.3-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.3.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.4-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.4.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.3-windows-x64/
-  SuperClipboard-0.1.3.exe
+SuperClipboard-0.1.4-windows-x64/
+  SuperClipboard-0.1.4.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -144,14 +144,14 @@ Build the release executable:
 .\scripts\dev.ps1 -Build
 ```
 
-This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.3`, the executable is `build/target/release/SuperClipboard-0.1.3.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
+This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.4`, the executable is `build/target/release/SuperClipboard-0.1.4.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.3` packages are preserved, so the next-release example uses `0.1.4`:
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.4` packages are preserved, so the next-release example uses `0.1.5`:
 
 ```powershell
-pnpm version:set 0.1.4
+pnpm version:set 0.1.5
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -161,10 +161,10 @@ pnpm version:set 0.1.4
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.4.exe
-build/releases/SuperClipboard-0.1.4-windows-x64/
-build/releases/SuperClipboard-0.1.4-windows-x64.zip
-build/releases/SuperClipboard-0.1.4-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.5.exe
+build/releases/SuperClipboard-0.1.5-windows-x64/
+build/releases/SuperClipboard-0.1.5-windows-x64.zip
+build/releases/SuperClipboard-0.1.5-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -265,7 +265,9 @@ pnpm test:e2e
 
 Playwright builds the production interface and serves it on `127.0.0.1:1421`. Test output stays in `build/test-results`. The October 9 validation for **0.1.3** passed **21 TypeScript tests, 14 Rust tests, and 32 Playwright tests**, followed by a Windows release build and package/checksum checks. The tests cover event/payload behavior, search, pins and retention, archive integrity, text/image/file-reference round trips, shortcuts, size labels, and keyboard pagination. Browser tests cover user flows, persistence, HTML display, and repeated concurrent writes from two tabs. If parallel browser startup times out, run `pnpm test:e2e --workers=1 --timeout=60000` with `PLAYWRIGHT_BROWSERS_PATH` set as above.
 
-The packaged **0.1.3** executable passed an isolated native fixture with capture paused: saved PNG bytes and file sizes matched both panels, Down/Enter loaded 50 → 100 → 125 clips, and each page selected and focused its first new clip. Its package validation checked executable version, Windows x64 architecture, ZIP contents, checksum, and unchanged hashes for 33 previous release files. Release ZIPs contain program files only.
+The **0.1.4** search-focus correction passed all **34 Playwright tests**, including typing after Load more, typing while a page is pending, stale-page rejection, and failure/retry focus. The Windows release build and executable/ZIP/checksum checks passed; all 39 previous release files retained their hashes. The native fixture was not repeated for this correction while the user's 0.1.3 app was running.
+
+The packaged **0.1.3** executable previously passed an isolated native fixture with capture paused: saved PNG bytes and file sizes matched both panels, Down/Enter loaded 50 → 100 → 125 clips, and each page selected and focused its first new clip. Its package validation checked executable version, Windows x64 architecture, ZIP contents, checksum, and unchanged hashes for 33 previous release files. Release ZIPs contain program files only.
 
 Earlier Windows builds passed the native smoke fixture for Tauri IPC, Rust SQLite operations, Unicode/source search, pinning, pause, browser/native archive interoperability, and portable data placement. These checks do not establish native clipboard fidelity for every source application; interactive copy/paste checks remain necessary.
 
