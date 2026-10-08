@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `env/build/SuperClipboard-0.1.2-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.2.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.3-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.3.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.2-windows-x64/
-  SuperClipboard-0.1.2.exe
+SuperClipboard-0.1.3-windows-x64/
+  SuperClipboard-0.1.3.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -24,6 +24,7 @@ If `portable.flag` is absent, the app uses Tauri's normal application-data direc
 ## What works now
 
 - **History blocks:** desktop capture of plain text, available HTML/RTF representations, images saved as PNG, and ordered file/folder references. Every capture creates an event; identical payload bytes are shared in storage.
+- **Image and file sizes:** both panels show saved PNG sizes, individual file sizes, and file totals. Missing sizes are labeled; totals with unknown file or folder sizes are marked partial.
 - **Search and filters:** literal, case-insensitive substring search over complete plain text and file names/paths; filter by content type, source app, or pinned state. There is no image OCR or full-text token index yet.
 - **Pinning and retention:** pinned clips survive automatic retention and “Clear unpinned history.” The default limit is 1,000 unpinned clips; setting it to `0` keeps them without a count limit.
 - **Portable history:** export and import versioned `.scclip` SQLite archives. Imported events merge with existing history and appear in timestamp order.
@@ -46,13 +47,13 @@ Closing either desktop window hides it. Choose **Quit** from the tray menu to st
 
 **Change the global shortcut:** open Preferences in the main panel, click the current shortcut, and press the new key combination. Include Ctrl, Alt, or the Windows/Command key. For combinations such as Alt+Space that open a native window menu during recording, click **Type shortcut** and enter the text `Alt+Space` instead. Click **Save preferences** to apply it immediately; Cancel keeps the saved shortcut. **Reset default** restores Ctrl/Cmd+Shift+Space. If registration fails, Preferences stays open with an error and the previous working shortcut stays active.
 
-Both panels support Ctrl/Cmd+K for search and arrow keys to browse results. The main panel also supports Ctrl/Cmd+N for a new clip and Ctrl/Cmd+, for preferences.
+Both panels support Ctrl/Cmd+K for search and arrow keys to browse results. In the side panel, Down after the last loaded clip selects **Load more clips**; Enter loads the next page, selects its first clip, and keeps the panel open. The main panel also supports Ctrl/Cmd+N for a new clip and Ctrl/Cmd+, for preferences.
 
 “Read clipboard” requests a capture explicitly. At startup, the desktop app can capture existing clipboard content, but the original copy time is unknown; that block is marked as a startup observation and ordered by the time it was observed.
 
 ### Files and folders
 
-History stores references to the original locations, including file metadata when available. It does **not** embed file or folder contents. On desktop, **Copy files** publishes those references so a file manager can paste them. It reports missing or changed files rather than silently substituting different content. **Copy paths** remains available for copying their text paths.
+History stores references to the original locations, including file metadata when available. Displayed file sizes are recorded when copied; folder contents are not measured. Image sizes describe the saved PNG bytes. History does **not** embed file or folder contents. On desktop, **Copy files** publishes those references so a file manager can paste them. It reports missing or changed files rather than silently substituting different content. **Copy paths** remains available for copying their text paths.
 
 An archive imported on another computer can therefore show a file reference whose path is unavailable there. Transferring the underlying file is a future feature.
 
@@ -86,7 +87,7 @@ Content that exceeds a capture limit is rejected rather than deliberately trunca
 
 ## Development environment
 
-Project dependencies, locally installed toolchains, caches, builds, test output, and temporary files live in **`env/`**. The root `node_modules` entry is a Windows junction, or a Unix symlink, to `env/node_modules`. Setup refuses to replace an unrelated existing dependency directory.
+Project dependencies, locally installed toolchains, dependency caches, test browsers, and temporary files live in **`env/`**. Compilation caches, build output, release packages, and test results live in **`build/`**. The root `node_modules` entry is a Windows junction, or a Unix symlink, to `env/node_modules`. Setup refuses to replace an unrelated existing dependency directory.
 
 ```text
 env/
@@ -97,61 +98,152 @@ env/
   cargo/              Cargo downloads and tools
   rustup/             project-local Rust toolchains
   mingw64/            optional portable Windows GNU compiler
-  target/             Rust compilation output
-  dist/               production web interface
   playwright/         test browsers
+  tmp/                temporary build files
+build/
+  target/             Rust compilation cache and output
+  vite-cache/         Vite and Vitest cache
+  dist/               production web interface
+  releases/           portable release packages and checksums
   test-results/       browser test output
   screenshots/        visual inspection output
-  tmp/                temporary build files
-  build/              portable release package
 ```
 
 Node.js and pnpm are host prerequisites. This workspace used Node.js 24 and pnpm 11.19. The setup scripts install Rust into `env/` when requested and do not modify the user's PATH permanently. They do not install operating-system GUI libraries, WebView runtimes, or the MSVC toolchain.
 
-### Windows
+## How to build
 
-Run these from the project root in PowerShell:
+Run all commands below from the repository root. Install **Node.js 24** and **pnpm 11.19** first; these match the CI configuration. Check that both commands are available:
+
+```text
+node --version
+pnpm --version
+```
+
+Desktop builds also need Rust and the platform's native build tools. The setup commands below install Rust into `env/` when requested. Browser builds only need Node.js and pnpm.
+
+### Windows desktop
+
+Use PowerShell. Set up the JavaScript dependencies and project-local Rust toolchain once:
 
 ```powershell
 .\scripts\setup.ps1 -Rust
-.\scripts\dev.ps1
 ```
 
-The normal Windows build requires the MSVC C++ build tools and Windows SDK. If those are unavailable, the workspace also provides a portable GNU compiler setup. This path requires 7-Zip for extraction:
+The standard build requires **MSVC C++ build tools and the Windows SDK**. For the portable GNU compiler alternative, install 7-Zip and run:
 
 ```powershell
 .\scripts\setup-gnu.ps1
-.\scripts\dev.ps1
 ```
 
-The development script automatically selects the GNU Rust toolchain when `env/mingw64/bin/gcc.exe` exists. The observed GNU release build emits a warning about multiple manifests in `.rsrc`; it produces an executable that passed the isolated Windows native smoke test. Installer/signing and release resource cleanup remain future work.
+When `env/mingw64/bin/gcc.exe` exists, the development/build script automatically selects the GNU compiler and `stable-x86_64-pc-windows-gnu` Rust toolchain.
 
-Other commands:
+Build the release executable:
 
 ```powershell
-.\scripts\dev.ps1 -Web          # browser development server
-.\scripts\dev.ps1 -Web -Build   # type-check and build browser assets
-.\scripts\dev.ps1 -Build        # build the desktop executable
-.\scripts\package.ps1          # package an existing Windows release build
-.\scripts\dev.ps1 -Test         # TypeScript and Rust storage tests
+.\scripts\dev.ps1 -Build
 ```
 
-The release executable is written to `env/target/release/SuperClipboard-0.1.2.exe`. Run `scripts/package.ps1` after the build to create `env/build/SuperClipboard-0.1.2-windows-x64/`, its ZIP, and a SHA-256 checksum. Packages contain program files only. The packager checks the executable's embedded version and refuses to overwrite an existing release folder or archive. Building alone does not create a signed installer.
+This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.3`, the executable is `build/target/release/SuperClipboard-0.1.3.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
 
-Use a new version number for each distributed build. Before the next release, run `pnpm version:set 0.1.3`, then build and package again. This updates the JavaScript, Rust, Tauri, Cargo lockfile, and executable name together. `pnpm version:check` verifies they agree, and desktop builds run this check automatically.
+### Package a Windows portable release
 
-To update an existing portable installation, quit from the tray, copy the new executable and support files into the existing folder, and start the new versioned executable. Keep the existing `data/` folder. Older releases are left in place; exporting history is the supported way to create a database backup.
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.3` packages are preserved, so the next-release example uses `0.1.4`:
 
-### macOS and Linux
+```powershell
+pnpm version:set 0.1.4
+.\scripts\dev.ps1 -Build
+.\scripts\package.ps1
+```
+
+`version:set` updates `package.json`, the Cargo manifest and lockfile, the Tauri version, and the executable name together. Rebuild after changing the version; the packager verifies the executable's embedded version. Use `pnpm version:check` to check the metadata separately.
+
+The example produces:
+
+```text
+build/target/release/SuperClipboard-0.1.4.exe
+build/releases/SuperClipboard-0.1.4-windows-x64/
+build/releases/SuperClipboard-0.1.4-windows-x64.zip
+build/releases/SuperClipboard-0.1.4-windows-x64.zip.sha256
+```
+
+The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
+
+To update an existing portable installation, quit from the tray, copy the new executable and support files into the existing folder, and start the new versioned executable. Keep its `data/` folder. Use Export history to back up the database while the app runs.
+
+The observed GNU release build emits a warning about multiple manifests in `.rsrc`; earlier Windows releases passed the isolated native smoke fixture. Release resource cleanup and signing remain future work.
+
+### macOS and Linux desktop
+
+On macOS, install the **Xcode Command Line Tools**:
+
+```bash
+xcode-select --install
+```
+
+On Ubuntu 22.04, install the native libraries used by the CI configuration:
+
+```bash
+sudo apt-get update
+sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libxcb1-dev
+```
+
+Then install the project dependencies and build:
 
 ```bash
 bash scripts/setup.sh --rust
-bash scripts/dev.sh
+bash scripts/dev.sh --build
 ```
 
-Use `--web`, `--build`, or `--test` with `scripts/dev.sh` for the corresponding action. macOS needs the Xcode Command Line Tools. Linux needs the native Tauri/clipboard libraries; the CI configuration installs WebKitGTK 4.1, Ayatana AppIndicator, librsvg, libxdo, and libxcb development packages on Ubuntu 22.04.
+The frontend is written to `build/dist/`; the standalone desktop executable is written to `build/target/release/SuperClipboard-<version>`. The portable packaging script above targets Windows x64.
 
-The source includes a Windows/macOS/Linux CI build matrix. These macOS/Linux jobs have not been executed in this local session. Linux clipboard behavior and global shortcuts, particularly on Wayland, still require platform-specific validation and integration.
+The source includes a Windows/macOS/Linux CI build matrix. macOS/Linux builds and native runtime behavior have not been validated in this local session. Linux clipboard behavior and global shortcuts, particularly on Wayland, still need platform testing.
+
+### Browser build
+
+On Windows:
+
+```powershell
+.\scripts\setup.ps1
+.\scripts\dev.ps1 -Web -Build
+```
+
+On macOS/Linux:
+
+```bash
+bash scripts/setup.sh
+pnpm build
+```
+
+Both paths type-check the frontend and write its production files to `build/dist/`. To serve that build locally:
+
+```text
+pnpm preview --port 1421
+```
+
+Open `http://127.0.0.1:1421/` for the main panel or `http://127.0.0.1:1421/?panel=side` for the side panel.
+
+### Build cache and output
+
+Rust compilation caches and binaries live in `build/target/`; Vite/Vitest cache lives in `build/vite-cache/`. `.cargo/config.toml` also sends direct Cargo commands to `build/target/`. Use the supplied scripts for desktop builds so the project-local toolchain and compiler environment are selected consistently.
+
+## Development and tests
+
+On Windows:
+
+```powershell
+.\scripts\dev.ps1          # desktop development
+.\scripts\dev.ps1 -Web     # browser development at 127.0.0.1:1420
+.\scripts\dev.ps1 -Test    # TypeScript and Rust tests
+```
+
+On macOS/Linux:
+
+```bash
+bash scripts/dev.sh         # desktop development
+bash scripts/dev.sh --web   # browser development at 127.0.0.1:1420
+bash scripts/dev.sh --test  # TypeScript and Rust tests
+```
 
 ### Browser tests
 
@@ -171,9 +263,11 @@ pnpm exec playwright install chromium
 pnpm test:e2e
 ```
 
-Playwright builds the production interface and serves it on `127.0.0.1:1421`. Test output stays in `env/test-results`. The current local run passed **9 TypeScript storage tests, 7 Rust storage tests, and 5 Playwright tests**. The storage tests cover event/payload behavior, search, pins and retention, archive integrity, and text/image/file-reference round trips. Browser tests cover user flows, persistence, HTML display, and repeated concurrent writes from two tabs.
+Playwright builds the production interface and serves it on `127.0.0.1:1421`. Test output stays in `build/test-results`. The October 9 validation for **0.1.3** passed **21 TypeScript tests, 14 Rust tests, and 32 Playwright tests**, followed by a Windows release build and package/checksum checks. The tests cover event/payload behavior, search, pins and retention, archive integrity, text/image/file-reference round trips, shortcuts, size labels, and keyboard pagination. Browser tests cover user flows, persistence, HTML display, and repeated concurrent writes from two tabs. If parallel browser startup times out, run `pnpm test:e2e --workers=1 --timeout=60000` with `PLAYWRIGHT_BROWSERS_PATH` set as above.
 
-The final Windows executable passed the isolated native smoke fixture, exercising Tauri IPC, Rust SQLite operations, Unicode/source search, pinning, pause, and browser/native archive interoperability. It also used `portable.flag` with a test database beside the executable. Capture stayed paused throughout this fixture, so it avoided reading or replacing the user's current clipboard. That check does not establish native clipboard fidelity for every source application; interactive copy/paste checks remain necessary.
+The packaged **0.1.3** executable passed an isolated native fixture with capture paused: saved PNG bytes and file sizes matched both panels, Down/Enter loaded 50 → 100 → 125 clips, and each page selected and focused its first new clip. Its package validation checked executable version, Windows x64 architecture, ZIP contents, checksum, and unchanged hashes for 33 previous release files. Release ZIPs contain program files only.
+
+Earlier Windows builds passed the native smoke fixture for Tauri IPC, Rust SQLite operations, Unicode/source search, pinning, pause, browser/native archive interoperability, and portable data placement. These checks do not establish native clipboard fidelity for every source application; interactive copy/paste checks remain necessary.
 
 ## Browser behavior
 
