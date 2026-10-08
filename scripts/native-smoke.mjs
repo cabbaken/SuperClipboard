@@ -38,7 +38,7 @@ const exported = resolve(directory, `native-export-${randomUUID()}.scclip`); awa
 const db = new SQL.Database(new Uint8Array(await readFile(exported))); assert.equal(db.exec('SELECT COUNT(*) FROM events')[0].values[0][0], 1); assert.equal(db.exec('SELECT pinned FROM events')[0].values[0][0], 1); assert.deepEqual(db.exec('SELECT * FROM settings'), []); assert.deepEqual(db.exec("SELECT * FROM meta WHERE key='device'"), []); db.close();
 assert.deepEqual(await invoke('import_archive', { path: exported }), { added: 0, existing: 1 });
 let paused = false; try { await invoke('capture_now'); } catch (error) { paused = String(error).includes('paused'); } assert.ok(paused, 'Native capture must honor pause.');
-await page.locator('.text-preview').waitFor(); await mkdir('env/screenshots', { recursive: true }); await page.screenshot({ path: 'env/screenshots/native.png' });
+await page.locator('.text-preview').waitFor(); await mkdir('build/screenshots', { recursive: true }); await page.screenshot({ path: 'build/screenshots/native.png' });
 console.log('PASS: native IPC, SQLite history, source + Unicode search, pinning, pause, and browser/native archive interoperability.');
 await browser.close();
 }

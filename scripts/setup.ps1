@@ -8,7 +8,7 @@ $env:TEMP = Join-Path $projectEnv 'tmp'
 $env:TMP = $env:TEMP
 $env:CARGO_HOME = Join-Path $projectEnv 'cargo'
 $env:RUSTUP_HOME = Join-Path $projectEnv 'rustup'
-$env:CARGO_TARGET_DIR = Join-Path $projectEnv 'target'
+$env:CARGO_TARGET_DIR = Join-Path $projectRoot 'build/target'
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $projectEnv 'playwright'
 $env:PATH = "$(Join-Path $env:CARGO_HOME 'bin');$env:PATH"
 Set-Location -LiteralPath $projectRoot

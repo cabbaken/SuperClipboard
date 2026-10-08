@@ -4,7 +4,7 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 $projectEnv = Join-Path $projectRoot 'env'
 $env:CARGO_HOME = Join-Path $projectEnv 'cargo'
 $env:RUSTUP_HOME = Join-Path $projectEnv 'rustup'
-$env:CARGO_TARGET_DIR = Join-Path $projectEnv 'target'
+$env:CARGO_TARGET_DIR = Join-Path $projectRoot 'build/target'
 $env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $projectEnv 'playwright'
 New-Item -ItemType Directory -Force -Path (Join-Path $projectEnv 'tmp') | Out-Null
 $env:TEMP = Join-Path $projectEnv 'tmp'

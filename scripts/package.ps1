@@ -5,10 +5,10 @@ if ($LASTEXITCODE -ne 0) { throw 'Release versions do not match.' }
 $config = Get-Content -LiteralPath (Join-Path $projectRoot 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json
 $version = $config.version
 $executableName = "$($config.mainBinaryName).exe"
-$release = Join-Path $projectRoot 'env/target/release'
+$release = Join-Path $projectRoot 'build/target/release'
 $packageName = "SuperClipboard-$version-windows-x64"
-$destination = Join-Path $projectRoot "env/build/$packageName"
-$archive = Join-Path $projectRoot "env/build/$packageName.zip"
+$destination = Join-Path $projectRoot "build/releases/$packageName"
+$archive = Join-Path $projectRoot "build/releases/$packageName.zip"
 foreach ($path in @($destination, $archive, "$archive.sha256")) {
   if (Test-Path -LiteralPath $path) { throw "Release already exists: $path. Use a new version number for the next release." }
 }
