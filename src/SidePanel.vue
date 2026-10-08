@@ -73,15 +73,16 @@ async function focusSelection(focus = true) {
 async function loadMore() {
   if (busy.value || loadingMore.value || !hasMore.value) return;
   loadingMore.value = true; message.value = '';
+  searchInput.value?.focus({ preventScroll: true });
   const offset = items.value.length;
   const loaded = await refresh(true);
   loadingMore.value = false;
   if (loaded && loadMoreSelected.value) {
     const item = items.value[offset] ?? items.value.at(-1);
     if (item) selectClip(item); else loadMoreSelected.value = false;
-    await focusSelection();
+    await focusSelection(false);
   } else if (!loaded && loadMoreSelected.value) {
-    await focusSelection();
+    await focusSelection(false);
   }
 }
 async function opened() {

@@ -39,6 +39,7 @@ The default Ctrl+Shift+Space opens the compact side panel. Click a clip or press
 Enter to copy and close. Ctrl+Enter copies plain text. Escape dismisses the panel.
 Use Up/Down to browse. After the last loaded clip, Down selects Load more clips;
 Enter loads the next page and selects its first clip while keeping the panel open.
+Search keeps keyboard focus during and after loading, so you can type immediately.
 Both panels show saved PNG sizes and file sizes recorded when copied. Unavailable
 sizes are labeled; totals with unknown file or folder sizes are marked partial.
 Use Open main panel for the full library, Preferences, and archive tools.

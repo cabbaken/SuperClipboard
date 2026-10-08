@@ -47,7 +47,7 @@ Closing either desktop window hides it. Choose **Quit** from the tray menu to st
 
 **Change the global shortcut:** open Preferences in the main panel, click the current shortcut, and press the new key combination. Include Ctrl, Alt, or the Windows/Command key. For combinations such as Alt+Space that open a native window menu during recording, click **Type shortcut** and enter the text `Alt+Space` instead. Click **Save preferences** to apply it immediately; Cancel keeps the saved shortcut. **Reset default** restores Ctrl/Cmd+Shift+Space. If registration fails, Preferences stays open with an error and the previous working shortcut stays active.
 
-Both panels support Ctrl/Cmd+K for search and arrow keys to browse results. In the side panel, Down after the last loaded clip selects **Load more clips**; Enter loads the next page, selects its first clip, and keeps the panel open. The main panel also supports Ctrl/Cmd+N for a new clip and Ctrl/Cmd+, for preferences.
+Both panels support Ctrl/Cmd+K for search and arrow keys to browse results. In the side panel, Down after the last loaded clip selects **Load more clips**; Enter loads the next page, selects its first clip, and keeps the panel open. Activating Load more returns keyboard focus to search immediately and keeps it there after loading, so you can type a new query without clicking the search box. The main panel also supports Ctrl/Cmd+N for a new clip and Ctrl/Cmd+, for preferences.
 
 “Read clipboard” requests a capture explicitly. At startup, the desktop app can capture existing clipboard content, but the original copy time is unknown; that block is marked as a startup observation and ordered by the time it was observed.
 

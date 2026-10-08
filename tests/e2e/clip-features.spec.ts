@@ -90,11 +90,11 @@ test('Down and Enter page through history, selecting the first new clip without 
   expect(await calls(page, 'query_history')).toHaveLength(1); await load.focus();
   await page.keyboard.press('Control+Enter'); expect(await calls(page, 'copy_block')).toHaveLength(0);
   await page.keyboard.press('Enter'); await expect(page.locator('.side-clip')).toHaveCount(100);
-  await expect(page.getByRole('button', { name: 'Copy clip: Clip 50', exact: true })).toBeFocused();
+  await expect(page.getByRole('textbox', { name: 'Search clips' })).toBeFocused();
   await expect(page.locator('#side-clip-clip-50')).toHaveAttribute('aria-current', 'true');
   await down(page, 50); await expect(load).toBeFocused(); await page.keyboard.press('Enter');
   await expect(page.locator('.side-clip')).toHaveCount(123); await expect(load).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Copy clip: Clip 100', exact: true })).toBeFocused();
+  await expect(page.getByRole('textbox', { name: 'Search clips' })).toBeFocused();
   await down(page, 30); await expect(page.locator('#side-clip-clip-122')).toHaveAttribute('aria-current', 'true');
   expect((await calls(page, 'query_history')).map(call => call.args.query.offset)).toEqual([0, 50, 100]);
   expect(await calls(page, 'copy_block')).toHaveLength(0); expect(await calls(page, 'plugin:window|hide')).toHaveLength(0);
@@ -110,14 +110,48 @@ test('repeated Enter sends one page request and a failed page remains selected f
   await page.evaluate(() => { (window as any).__features.failPage = true; });
   await page.keyboard.press('Enter'); await expect(page.getByRole('alert')).toContainText('Could not load clips');
   await expect(load).toHaveAttribute('aria-current', 'true');
+  await expect(page.getByRole('textbox', { name: 'Search clips' })).toBeFocused();
   await page.evaluate(() => { const state = (window as any).__features; state.failPage = false; state.waitPage = true; });
   await page.keyboard.press('Enter'); await expect(load).toHaveAttribute('aria-busy', 'true');
   await page.keyboard.press('Enter'); await page.keyboard.press('Enter');
   expect(await calls(page, 'query_history')).toHaveLength(3);
   await page.evaluate(() => { (window as any).__features.finishPage(); });
   await expect(page.locator('.side-clip')).toHaveCount(75);
-  await expect(page.getByRole('button', { name: 'Copy clip: Clip 50', exact: true })).toBeFocused();
+  await expect(page.getByRole('textbox', { name: 'Search clips' })).toBeFocused();
   await expect(page.getByRole('alert')).toHaveCount(0); expect(await calls(page, 'copy_block')).toHaveLength(0);
+});
+
+test('clicking Load more keeps search ready during loading and after the new page', async ({ page }) => {
+  await fixture(page, 'side', 75); await page.goto('/');
+  await expect(page.locator('.side-clip')).toHaveCount(50);
+  const search = page.getByRole('textbox', { name: 'Search clips' });
+  const load = page.getByRole('button', { name: 'Load more clips', exact: true });
+  await page.evaluate(() => { (window as any).__features.waitPage = true; });
+  await load.click(); await expect(load).toHaveAttribute('aria-busy', 'true');
+  await expect(search).toBeFocused();
+  await page.evaluate(() => { (window as any).__features.finishPage(); });
+  await expect(page.locator('.side-clip')).toHaveCount(75);
+  await expect(page.locator('#side-clip-clip-50')).toHaveAttribute('aria-current', 'true');
+  await expect(search).toBeFocused();
+  await page.keyboard.type('Clip 74'); await expect(search).toHaveValue('Clip 74');
+  await expect(page.locator('.side-clip')).toHaveCount(1);
+  await page.keyboard.press('Enter'); await expect.poll(() => calls(page, 'copy_block')).toHaveLength(1);
+  expect((await calls(page, 'copy_block'))[0].args.id).toBe('clip-74');
+});
+
+test('typing during Load more filters immediately and the stale page keeps search intact', async ({ page }) => {
+  await fixture(page, 'side', 125); await page.goto('/');
+  await expect(page.locator('.side-clip')).toHaveCount(50);
+  await page.evaluate(() => { (window as any).__features.waitPage = true; });
+  await page.getByRole('button', { name: 'Load more clips', exact: true }).click();
+  const search = page.getByRole('textbox', { name: 'Search clips' });
+  await expect(search).toBeFocused(); await page.keyboard.type('Clip 74');
+  await expect(page.locator('.side-clip')).toHaveCount(1);
+  await page.evaluate(() => { (window as any).__features.finishPage(); });
+  await expect(page.getByRole('button', { name: 'Load more clips', exact: true })).toHaveCount(0);
+  await expect(search).toBeFocused(); await expect(search).toHaveValue('Clip 74');
+  await expect(page.locator('#side-clip-clip-74')).toHaveAttribute('aria-current', 'true');
+  expect(await calls(page, 'copy_block')).toHaveLength(0); expect(await calls(page, 'plugin:window|hide')).toHaveLength(0);
 });
 
 test('search clears the pagination selection so Enter copies the new result', async ({ page }) => {
