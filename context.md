@@ -2,9 +2,9 @@
 
 SuperClipboard is a portable clipboard manager. Each copy is a block that can retain text, HTML/RTF, a PNG image, and ordered file/folder references together. Users retrieve blocks through search, app/type filters, pins, and a compact invocation panel. The selected stack is Vue 3 + TypeScript + Tauri 2 + Rust + SQLite; the browser edition uses SQL.js with the same archive format.
 
-Context updated 2026-10-09, Asia/Shanghai. Repository branch: `main`; latest implementation release: `v0.1.2` at commit `cdbce1bf53298ff94dba0b6713270dd5b4493c90`. App sources were clean at the start of this merge; no Git remote is configured. Current engineering objective: validate and refine the local desktop prototype across the intended desktop platforms before implementing LAN synchronization. This request only consolidates context; it does not implement further features.
+Context updated 2026-10-09, Asia/Shanghai. Repository branch: `main`; latest packaged release: `v0.1.4`, with matching source committed at `a99e360`. The package was built before the commit split; its source and release bytes were preserved. The earlier implementation release is `v0.1.2` at `cdbce1bf53298ff94dba0b6713270dd5b4493c90`; no Git remote is configured. The requested image/file-size labels, side-panel keyboard pagination, separate build folder, and build instructions are complete. Version 0.1.4 corrects pagination focus so search keeps receiving typing during and after Load more. Current engineering objective: validate and refine the local desktop prototype across the intended desktop platforms before implementing LAN synchronization.
 
-Source precedence: current code and the dated October 4–5 commits supersede the initial October 3 implementation report where they differ. Historical results below are attributed to their original run or commit; this context update did not rerun builds or test suites.
+Source precedence: current code and October 9 validation supersede the dated October 4–5 commits and initial October 3 implementation report where they differ. Historical results below remain attributed to their original run or commit; October 9 results identify the fresh suites, release build, and native/package checks.
 
 ## Background
 
@@ -12,9 +12,11 @@ Source precedence: current code and the dated October 4–5 commits supersede th
 
 Repository: `D:\01\MyProjects\SuperClipboard`. The user requested Git management; repository-local commit identity is `Cabbaken Qiu <cabbaken@outlook.com>`.
 
+The October 9 work is split into focused commits: `53fb59e` image/file sizes, `e1599a2` keyboard pagination, `c2b9b50` build-folder migration, `b18619f` 0.1.3 metadata, `3bc8d26` build instructions, `5262fd8` search-focus fix with regressions, and `a99e360` 0.1.4 metadata. Root `AGENTS.md` records the user's instruction to commit completed, validated, authorized work automatically; keep independent features, fixes, build changes, and documentation separate.
+
 | Area | Responsibility |
 | --- | --- |
-| [README.md](D:/01/MyProjects/SuperClipboard/README.md) | Setup, user behavior, packaging, and capability limits; its test-count paragraph still describes the initial prototype. |
+| [README.md](D:/01/MyProjects/SuperClipboard/README.md) | Build instructions, user behavior, packaging, current validation, and capability limits. |
 | [Product design](D:/01/MyProjects/SuperClipboard/docs/SuperClipboard-product-design-2026-10-02.md) | Confirmed requirements, platform roles, staged delivery, proposed LAN/transfer design, and acceptance scenarios. |
 | [docs](D:/01/MyProjects/SuperClipboard/docs) | Three additional competitor/research/feature-addition reports dated October 1; research references rather than current implementation status. |
 | [main.ts](D:/01/MyProjects/SuperClipboard/src/main.ts), [App.vue](D:/01/MyProjects/SuperClipboard/src/App.vue), [SidePanel.vue](D:/01/MyProjects/SuperClipboard/src/SidePanel.vue) | Select main/side UI, full library/preferences, and compact recovery panel. Native selection uses the window label; browser preview uses `?panel=side`. |
@@ -41,7 +43,7 @@ Run from the repository root. Windows:
 .\scripts\package.ps1
 ```
 
-Normal Windows builds need MSVC C++ build tools and Windows SDK. This workspace uses the portable GNU alternative in `env/mingw64`; the development script selects `stable-x86_64-pc-windows-gnu` when that compiler exists. All Rust artifacts go to `env/target`. Release size settings: `opt-level = "s"`, thin LTO, stripping, one codegen unit. Library crate type is only `rlib`; adding `cdylib`/`staticlib` is not a completed mobile integration.
+Normal Windows builds need MSVC C++ build tools and Windows SDK. This workspace uses the portable GNU alternative in `env/mingw64`; the development script selects `stable-x86_64-pc-windows-gnu` when that compiler exists. All Rust artifacts go to `build/target`; `.cargo/config.toml` also sets this default for direct Cargo commands. Vite/Vitest cache goes to `build/vite-cache`, the production frontend to `build/dist`, and portable release packages to `build/releases`. These paths were migrated on October 9 at the user's request. Release size settings: `opt-level = "s"`, thin LTO, stripping, one codegen unit. Library crate type is only `rlib`; adding `cdylib`/`staticlib` is not a completed mobile integration.
 
 macOS/Linux:
 
@@ -52,19 +54,21 @@ bash scripts/dev.sh --build
 
 macOS needs Xcode Command Line Tools. Ubuntu CI prerequisites: `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libxcb1-dev`. The Windows/macOS/Ubuntu 22.04 CI matrix exists, but its execution is not established by this context.
 
-Release versions must agree across `package.json`, Cargo package/lockfile, Tauri config, and `mainBinaryName`. `pnpm version:check` validates them; `pnpm desktop:build` checks before building. The version command accepts stable `X.Y.Z` values without prefixes or prerelease suffixes. For the next distributed version, use `pnpm version:set 0.1.3`, then build/package. Packaging rejects stale executable metadata and existing release directories/ZIPs/checksums; use a new version instead of overwriting a release.
+Release versions must agree across `package.json`, Cargo package/lockfile, Tauri config, and `mainBinaryName`. `pnpm version:check` validates them; `pnpm desktop:build` checks before building. The version command accepts stable `X.Y.Z` values without prefixes or prerelease suffixes. Current metadata is 0.1.4; for the next distributed version, use `pnpm version:set 0.1.5`, then build/package. Packaging rejects stale executable metadata and existing release directories/ZIPs/checksums; use a new version instead of overwriting a release.
 
 ### Run
 
 Windows development: `.\scripts\dev.ps1`; browser development: `.\scripts\dev.ps1 -Web`. macOS/Linux: `bash scripts/dev.sh` or `bash scripts/dev.sh --web`. Vite development port is `127.0.0.1:1420`; production preview is `pnpm preview --port 1421`. Browser side-panel preview: `http://127.0.0.1:1420/?panel=side`.
 
-Current portable release: [SuperClipboard-0.1.2-windows-x64.zip](D:/01/MyProjects/SuperClipboard/env/build/SuperClipboard-0.1.2-windows-x64.zip). Extract into a writable folder and run `SuperClipboard-0.1.2.exe`. Keep `WebView2Loader.dll` and `portable.flag` beside it. The Windows package needs Microsoft Edge WebView2 Runtime and is unsigned. `portable.flag` selects `data/history.sqlite3` beside the executable; `SUPERCLIPBOARD_DATA_DIR` overrides this, otherwise Tauri app-data storage is used. Live SQLite WAL/SHM sidecars are expected. Export a snapshot instead of copying a live DB. Quit from the tray before moving/updating the portable installation, and preserve its `data/` folder.
+Current portable release: [SuperClipboard-0.1.4-windows-x64.zip](D:/01/MyProjects/SuperClipboard/build/releases/SuperClipboard-0.1.4-windows-x64.zip). Extract into a writable folder and run `SuperClipboard-0.1.4.exe`. Keep `WebView2Loader.dll` and `portable.flag` beside it. The Windows package needs Microsoft Edge WebView2 Runtime and is unsigned. `portable.flag` selects `data/history.sqlite3` beside the executable; `SUPERCLIPBOARD_DATA_DIR` overrides this, otherwise Tauri app-data storage is used. Live SQLite WAL/SHM sidecars are expected. Export a snapshot instead of copying a live DB. Quit from the tray before moving/updating the portable installation, and preserve its `data/` folder.
 
 The user's terminology is **side panel** for the compact shortcut interface and **main panel** for the full library/settings interface. The default `CommandOrControl+Shift+Space` toggles the side panel. Click/Enter copies and closes it only after successful clipboard publication; Escape or losing focus dismisses it. The side panel is 400×540 logical pixels, opens beside a Windows editing caret when exposed, falls back to the pointer, and clamps/flips within the monitor work area. Other platforms currently use pointer fallback. The main window is 1160×780, minimum 740×560; a left click on the tray icon opens it. Closing either window hides it; tray Quit exits.
 
 Main panel provides the library, preferences, archive tools, app/type filters, deletion, and local-only flags. Both panels provide right-click Copy, Copy plain text, and Pin/Unpin actions on the clicked block; the main menu also provides Delete. Images render inline as list thumbnails and in the main detail pane. Both panels support search/arrows. Enter performs normal Copy; Ctrl/Cmd+Enter invokes Copy plain text only when that representation exists, and does nothing for an image-only block. Copy in the main panel leaves the library open; successful copy in the side panel closes it.
 
 Preferences previews Dark/Light immediately; Cancel restores saved appearance. The global shortcut is editable with a physical-key recorder, **Type shortcut**, and **Reset default**. Use Type shortcut for combinations such as `Alt+Space` that native window menus intercept during recording. Save applies the new registration immediately; errors remain visible in Preferences and leave the previous working shortcut available. Cancelling editing retains saved settings.
+
+Both panels show image/file sizes. Image size is the stored PNG payload length, exposed by browser/native queries without loading the image bytes into each result. File sizes come from recorded metadata; zero-byte files remain `0 B`, unavailable file/folder sizes are explicit, and incomplete totals are marked partial. The side panel includes Load more clips in arrow-key selection: Down after the last loaded clip focuses the button, Enter loads the next 50 clips without copying or hiding, and the first new clip receives selection. Activating Load more returns keyboard focus to search immediately; it stays there during loading, after success, and after failure. Selection still drives Down/Enter actions. Duplicate page requests are guarded and a failed load remains selected for retry. Storage/archive schema remains 1.
 
 ### Validation
 
@@ -78,7 +82,7 @@ pnpm version:check
 
 Unix storage tests: `bash scripts/dev.sh --test`; set `PLAYWRIGHT_BROWSERS_PATH="$PWD/env/playwright"` before browser installation/tests. Direct Rust core command, after setting the project-local Cargo/Rustup/toolchain environment: `cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --test store`.
 
-Current source declares **17 TypeScript tests** (9 history, 3 export, 5 shortcut), **14 Rust tests** (7 store, 7 placement), and **27 Playwright cases** (5 app, 7 side panel, 7 UX, 8 shortcut). These counts were checked during the context update; the suites were not rerun. Playwright uses the production interface on port 1421, writes traces/results under `env/test-results`, and may reuse a local server; keep the served build current. Native IPC mocks test UI command behavior, not actual OS clipboard fidelity.
+The original context update counted **17 TypeScript tests** (9 history, 3 export, 5 shortcut), **14 Rust tests** (7 store, 7 placement), and **27 Playwright cases** (5 app, 7 side panel, 7 UX, 8 shortcut). The image/file-size and keyboard-pagination changes add 4 TypeScript tests and 5 Playwright cases; all 21 TypeScript, 14 Rust, and 32 Playwright cases passed for 0.1.3. The 0.1.4 search-focus fix adds 2 browser regressions; all **34 Playwright cases** passed. Core suite counts are unchanged; their last run was for 0.1.3. Playwright uses the production interface on port 1421, resets traces/results under `build/test-results`, and may reuse a local server; keep the served build current. Native IPC mocks test UI command behavior, not actual OS clipboard fidelity.
 
 Recorded results, preserving chronology:
 
@@ -86,28 +90,34 @@ Recorded results, preserving chronology:
 - October 4 commit `d13e114`: reports 17 TS, 24 browser, 14 Rust tests, production build, and native Windows shortcut alias/conflict/startup-retry/replacement/restart checks. Commit `0976a27`: reports 17 TS, 27 browser tests, and typed `Alt+Space` native activation/restart checks.
 - October 5 `v0.1.1` commit `6d3204e`: reports 17 TS tests, version-update/mismatch/invalid-input fixtures, stale-binary/overwrite rejection, production and Windows builds, and archive/checksum verification; all 18 previous release files retained their hashes.
 - October 5 `v0.1.2` commit `cdbce1b`: reports 17 TS and all 27 browser tests; 74 computed text-contrast checks with minimum 4.65:1 in sampled states, including hover; side/narrow-main/context-menu/preferences/theme-preview/Cancel visual checks; production and Windows release builds; executable/ZIP/checksum validation; all 27 previous release files retained their hashes. These are commit-recorded results, not fresh runs on October 9 or proof of universal accessibility.
-- This context update: `pnpm version:check` passed for 0.1.2; package executable FileVersion/ProductVersion are 0.1.2; ZIP contents and SHA-256 match. ZIP contains only the versioned executable, loader, flag, and README, with no history. Executable is 7,447,552 bytes; ZIP is 3,360,518 bytes. These sizes exclude the installed WebView runtime and do not measure RAM.
+- October 9 before the feature release: `pnpm version:check` passed for 0.1.2; package executable FileVersion/ProductVersion are 0.1.2; ZIP contents and SHA-256 match. ZIP contains only the versioned executable, loader, flag, and README, with no history. Executable is 7,447,552 bytes; ZIP is 3,360,518 bytes. These sizes exclude the installed WebView runtime and do not measure RAM.
+- October 9 `v0.1.3`: fresh 21 TypeScript + 14 Rust + 32 Playwright cases passed. The browser rerun used `--workers=1 --timeout=60000` and project-local browsers after initial navigation timeouts during concurrent Rust compilation. Production frontend and Windows GNU release build passed; the known resource-manifest warning remains nonfatal. The packaged executable's FileVersion/ProductVersion are 0.1.3 and its PE architecture is x64. Executable is 7,450,112 bytes; ZIP is 3,361,553 bytes. ZIP SHA-256 is `7392f46d681b125b341a08c065863776fb070fbb9d8af10e486451b7f16c05c9`; its four program entries match the release folder and contain no history. All 33 previous release program/archive files retained their hashes.
+- October 9 native 0.1.3 fixture: launched a ZIP-extracted test copy with an isolated paused store and hidden windows. Real native queries/labels matched a 70-byte PNG, 1.5 KB file, zero-byte file, and unavailable folder size. Down/Enter loaded 50 → 100 → 125 clips and focused the first new clip on each page. History count and pause remained intact. Screenshots were inspected; the owned test process was stopped. This did not exercise OS clipboard publication.
+- October 9 `v0.1.4`: two new regressions failed against the prior focus behavior, then all 34 browser cases passed after the correction with `--workers=1 --timeout=60000`. Production frontend and Windows GNU release build passed, with the same nonfatal resource warning. Packaged FileVersion/ProductVersion are 0.1.4, architecture x64, executable 7,450,112 bytes, ZIP 3,361,579 bytes. ZIP SHA-256 is `7034827ec8784b1923bd6de0d78732f71057c7243954a9464a95615a55846df4`; its four entries match the program folder and contain no history. All 39 previous release files retain their hashes. Native QA was not repeated because the user's 0.1.3 instance was running; it was left running with its history intact.
 
 No performance baseline exists. Proposed design targets, not achieved measurements: warm panel opening and first-page search p95 ≤200 ms; baseline 10,000 text events + 100 image events with documented payload sizes. Measure release builds including WebView/helper processes, hidden/visible panels, peak capture memory, idle CPU/writes, and retention/cleanup cycles. Use an isolated store with retention high enough to retain the benchmark dataset.
 
 The native smoke helper `node scripts/native-smoke.mjs --prepare` writes a paused fixture under `env/qa/native`; its normal mode connects to WebView2 CDP on port 9225. Launch a separate test copy with matching isolated data, `SUPERCLIPBOARD_START_HIDDEN=1`, `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9225`, and a separate `WEBVIEW2_USER_DATA_FOLDER`. The helper is not a standalone launcher; prepare only after stopping the prior fixture process and resolving its test-only WAL files. Never use it against the user's production history or replace/read their clipboard for unrelated tests.
 
-Local QA evidence is under ignored `env/tmp/` and may not survive another checkout. `manual-shortcut-fix-20261004/native-restart-result.json` records successful typed Alt+Space saving, invalid-input rollback, physical activation without the native menu, and restart persistence. Its `input.ps1` checks the owned test process is foreground, holds keys for 80 ms, and releases them in `finally`. `theme-review-20261005/release-contrast-report.json`, `release-visual-checks.json`, and `release-screenshots/` cover the compiled 0.1.2 interface; `preview.html` is the earlier before/after review gallery. Wait for CSS transitions to finish before measuring hover contrast. These artifacts supplement the dated results above; they are not additional tests run by this context merge.
+Local QA evidence is under ignored `env/tmp/` and may not survive another checkout. `manual-shortcut-fix-20261004/native-restart-result.json` records successful typed Alt+Space saving, invalid-input rollback, physical activation without the native menu, and restart persistence. Its `input.ps1` checks the owned test process is foreground, holds keys for 80 ms, and releases them in `finally`. `theme-review-20261005/release-contrast-report.json`, `release-visual-checks.json`, and `release-screenshots/` cover the compiled 0.1.2 interface; `preview.html` is the earlier before/after review gallery. Wait for CSS transitions to finish before measuring hover contrast. These historical artifacts supplement the dated results above; they were not rerun for 0.1.3.
+
+The 0.1.3 fixture scripts and prior-release hash baseline are under `env/tmp/release-0.1.3`, isolated native data/profile under `env/qa/release-0.1.3`, and native screenshots under `build/screenshots/release-0.1.3`. Its JSON reports were written under `build/test-results`, which subsequent Playwright runs reset. The prepare command refuses an existing fixture database; its launcher verifies an existing QA executable matches the package and stops only its owned process. The 0.1.4 package verifier/baseline are under `env/tmp/release-0.1.4`; its transient report is `build/test-results/release-package-0.1.4.json`.
 
 ### Environment and Constraints
 
 - Verified host tools: Node.js `v24.19.0`, pnpm `11.19.0`, Rust `1.99.0 (b940084d7 2026-09-28)`. Cargo manifest specifies edition 2021 and `rust-version = "1.85"`; the minimum-version build is not independently verified. Native clipboard library is `clipboard-rs 0.3.5`; rusqlite uses bundled SQLite and backup support.
-- User requires the project environment in `env/`: dependencies, package/cache/state stores, Cargo/Rustup/GNU toolchains, builds, browsers, QA profiles, screenshots, and temp files. Root `node_modules` must be a junction/symlink to `env/node_modules`. pnpm 11 configuration uses `pnpm-workspace.yaml`, `nodeLinker: hoisted`, and `allowBuilds: { esbuild: true }`; do not restore the broken isolated-link layout or rely solely on legacy `.npmrc`/`onlyBuiltDependencies` settings. Host Node/pnpm and OS GUI prerequisites remain external.
+- The user requested a separate root `build/` folder on October 9 for compilation caches, frontend/native output, release packages, test results, and screenshots. Dependencies, package/cache/state stores, Cargo/Rustup/GNU toolchains, browsers, native QA profiles, and temporary files remain in `env/`. Root `node_modules` must be a junction/symlink to `env/node_modules`. pnpm 11 configuration uses `pnpm-workspace.yaml`, `nodeLinker: hoisted`, and `allowBuilds: { esbuild: true }`; do not restore the broken isolated-link layout or rely solely on legacy `.npmrc`/`onlyBuiltDependencies` settings. Host Node/pnpm and OS GUI prerequisites remain external.
 - Preserve `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_DIR`, and `PLAYWRIGHT_BROWSERS_PATH` settings established by scripts. TEMP/TMP/TMPDIR and Vite cache are project-local. Setup does not permanently change the user's PATH or replace unrelated dependency directories.
 - Capture uses notifications plus a bounded 32-request worker queue. Persistent clipboard context supports ownership lifetime; DB/payload operations run off the UI thread. Queue overflow can skip an update and reports that state. Search is still a linear substring scan; browser persistence reloads/saves SQLite snapshots rather than incrementally persisting rows.
 - Limits: 32 MiB per accepted representation, 50 million image pixels, 256 MiB archive import, 100,000 imported events / 400,000 payloads. Default retention is 1,000 unpinned clips; `0` means no count limit. Pins survive retention and Clear Unpinned. Oversize rejection is not a peak-decoding-memory guarantee.
 - Windows source attribution uses the clipboard owner's process, which can be a helper or unavailable. macOS/Linux attribution currently records Unknown. Browser capture is explicit/user initiated, requires browser capabilities/secure context for clipboard APIs, and cannot publish real filesystem references or register a global shortcut.
-- User requires approval before editing existing files; the request authorizes this context document, not unrelated code/docs. Original product/research documents are design references. Keep replies direct and concrete; distinguish implemented behavior, reported evidence, proposals, and unverified platform behavior.
+- User requires approval before editing existing files; explicit feature, build-layout, README, and release requests authorize the necessary scoped changes. Original product/research documents remain design references. Keep replies direct and concrete; distinguish implemented behavior, reported evidence, proposals, and unverified platform behavior.
+- Commit completed, validated, user-authorized work automatically, with relevant tests alongside each implementation/fix. Keep unrelated user edits out of these commits. This project preference is recorded in root `AGENTS.md`.
 - Builds do not establish which executable the user is currently running. Preserve the user's running app/history during QA; use an owned isolated fixture. To use a new portable release, quit the installed app from its tray and preserve `data/` when updating program files.
 
 ## Current Status
 
-- Local desktop/browser prototype implemented and packaged as v0.1.2; newer work includes side-panel/caret placement, context menus, plain-text shortcuts, thumbnails, shortcut editing, versioned packaging, and readable neutral light/dark themes with blue accents.
+- Local desktop/browser prototype implemented and packaged as v0.1.4, retaining image/file-size labels and side-panel Down/Enter pagination while keeping search focused during and after Load more. Build caches/output/releases live under `build/`, and README documents how to build. Implementation, build, documentation, release metadata, and the search-focus fix are committed separately.
 - Windows builds/runtime and specific shortcut behavior have recorded validation. macOS/Linux execution, the full source-app clipboard matrix, and performance budgets remain unverified. The all-desktop Stage 1 acceptance gate is therefore not established.
 - No active source/build blocker is recorded. GNU resource-manifest warning remains nonfatal. Platform validation needs additional environments.
 - LAN networking, native mobile editions, automatic paste, encryption, and signed installers are not implemented. Next milestone is a tested desktop support matrix and measured local baseline; then implement Stage 2 against the design.
@@ -121,7 +131,7 @@ Local QA evidence is under ignored `env/tmp/` and may not survive another checko
 - **Investigation:** Portable GNU toolchain allowed native compilation; removing unnecessary library export targets eliminated the linker failure.
 - **Root cause:** Missing host prerequisites and excessive DLL exports; duplicate non-default resource manifests remain an observed linker warning.
 - **Resolution:** Project-local GNU setup; retain `crate-type = ["rlib"]` for the desktop prototype.
-- **Result:** Windows release/runtime passed initial validation; later Windows builds are reported successful through v0.1.2.
+- **Result:** Windows release/runtime passed initial validation; later Windows builds are reported successful through v0.1.2, and the October 9 v0.1.3 release build/native feature fixture passed.
 - **Remaining:** Clean release resources; separately assess library targets for native mobile packaging.
 - **Blocked by:** None
 
@@ -197,7 +207,7 @@ Local QA evidence is under ignored `env/tmp/` and may not survive another checko
 - **Observed:** Development server crashed with `EBUSY` while watching native QA WebView files; generated build HTML also caused irrelevant reloads.
 - **Investigation:** Custom project-local environment sat inside Vite's watched tree.
 - **Root cause:** `env/` was not excluded from watching.
-- **Resolution:** Preserve `server.watch.ignored: ['**/env/**']` in Vite config.
+- **Resolution:** Preserve `server.watch.ignored: ['**/env/**', '**/build/**']` in Vite config so neither environment files nor moved build output enter the development watcher.
 - **Result:** Development server and Vue compilation passed with environment writes ignored.
 - **Remaining:** None identified
 - **Blocked by:** None
@@ -253,8 +263,30 @@ Local QA evidence is under ignored `env/tmp/` and may not survive another checko
 - **Investigation:** Metadata, executable names, and package paths required one synchronized version contract.
 - **Root cause:** Release naming/version validation was not enforced across components.
 - **Resolution:** Since v0.1.1, version commands synchronize all metadata; packager checks embedded versions and writes a fresh program-only package without overwriting prior release paths.
-- **Result:** Commit reports mismatch/stale/overwrite fixtures and prior-release hash preservation. Current 0.1.2 metadata, ZIP entries, and checksum were verified during this context update.
+- **Result:** Commit reports mismatch/stale/overwrite fixtures and prior-release hash preservation. Current 0.1.4 metadata, PE architecture, ZIP bytes/entries, and checksum passed fresh verification; 39 earlier release files retained their hashes.
 - **Remaining:** Signed distribution and installer/runtime deployment policy.
+- **Blocked by:** None
+
+### Moved Cargo cache retained absolute build-script paths
+
+- **Status:** resolved
+- **Observed:** After moving `env/target` to `build/target`, native builds failed to read Tauri plugin permission files still pointing to `env/target/.../out`.
+- **Investigation:** Cached build-script outputs contained absolute paths; checking the regenerated outputs confirmed the new `build/target` location. Debug cleanup did not clear the release profile.
+- **Root cause:** Relocated generated dependency output retained its original absolute paths.
+- **Resolution:** Validate the absolute `build/target` path stays inside the workspace, then clean the affected packages for the profile being built. Release command: `cargo clean --offline --locked --release --manifest-path src-tauri/Cargo.toml --target-dir <absolute build/target> -p tauri -p tauri-plugin-dialog -p tauri-plugin-global-shortcut -p tauri-plugin-fs -p webview2-com-sys -p libsqlite3-sys`. Regenerate through `scripts/dev.ps1 -Build`; preserve `build/releases` and portable data.
+- **Result:** Debug/native checks and the 0.1.3 Windows release build passed after the corresponding profile cleanup.
+- **Remaining:** None identified
+- **Blocked by:** None
+
+### Search stopped receiving typing after loading another page
+
+- **Status:** resolved
+- **Observed:** In 0.1.3, activating Load more clips moved keyboard focus away from search, so subsequent typing did not filter history.
+- **Investigation:** Two browser regressions reproduced lost focus after mouse activation and while a page request was pending. Successful loading explicitly focused the new clip's Copy button.
+- **Root cause:** Pagination coupled logical selection to button focus instead of keeping the search input active.
+- **Resolution:** Focus search immediately when loading starts; scroll the selected result or retry button without moving keyboard focus. Keep the first new clip selected for Down/Enter navigation. Native/core storage behavior is unchanged.
+- **Result:** All 34 browser cases pass, including typing after loading, typing during a pending page with stale-result rejection, keyboard pagination, and failure/retry focus.
+- **Remaining:** None identified
 - **Blocked by:** None
 
 ## Pending and External Dependencies
@@ -285,13 +317,11 @@ Local QA evidence is under ignored `env/tmp/` and may not survive another checko
 1. Validate text/HTML/RTF/image/file/folder copy and paste, busy clipboard behavior, source exclusions, privacy markers, and shortcut/panel behavior across representative Windows source apps and elevation/DPI/monitor configurations. Reuse isolated fixtures.
 2. Obtain macOS/Linux runtime evidence, including file URLs with special characters, X11/Wayland behavior, deployment prerequisites, and source-attribution capabilities; establish the published support matrix.
 3. Collect the release performance baseline and large-item/retention/storage stress results before promising latency, RAM, or disk budgets. Keep proposed targets separate from measurements.
-4. Reconcile the README's historical test-count paragraph with the newer commit records when editing that file is authorized; preserve current suite counts and evidence attribution here.
-5. Resolve the Stage 2 product/protocol questions below, then implement paired manual/startup sync and on-demand transfer with duplicate, offline, cancellation, and deletion acceptance tests. This is planned work, not work started by the context-writing request.
-6. For the next distributed change, bump to a fresh version, validate/build, and package without overwriting v0.1.2 or earlier releases. Address signing/resource warnings as release hardening proceeds.
+4. Resolve the Stage 2 product/protocol questions below, then implement paired manual/startup sync and on-demand transfer with duplicate, offline, cancellation, and deletion acceptance tests. This remains planned work.
+5. For the next distributed change, bump to a fresh version, validate/build, and package without overwriting v0.1.4 or earlier releases. Address signing/resource warnings as release hardening proceeds.
 
 ## Open Questions and Conflicts
 
-- README still says 9 TS / 7 Rust / 5 browser tests from the initial run. More recent commits report 17 TS / 27 browser and an earlier 14-Rust run; current source declares 17/27/14. Prefer those dated records for later status, without claiming every suite was rerun for v0.1.2 or during this update. The last-run JSON alone has no suite count or commit identity.
 - Product/distribution name and licensing: a Microsoft Store product already uses SuperClipboard; the working project name does not settle public naming or legal availability.
 - Minimum OS versions/architectures/Linux environments and first public mobile/web scope remain undecided. Browser edition standalone versus desktop companion is also open.
 - LAN protocol/version compatibility, mutable-state conflict rules, tombstone/retired-peer policy, transfer/cache limits, encryption requirements, and exact LocalSend interoperability need explicit decisions. Prototype import's local-wins rule is not a LAN conflict protocol.
