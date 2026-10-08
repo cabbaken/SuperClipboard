@@ -1,0 +1,305 @@
+## Project Overview
+
+SuperClipboard is a portable clipboard manager. Each copy is a block that can retain text, HTML/RTF, a PNG image, and ordered file/folder references together. Users retrieve blocks through search, app/type filters, pins, and a compact invocation panel. The selected stack is Vue 3 + TypeScript + Tauri 2 + Rust + SQLite; the browser edition uses SQL.js with the same archive format.
+
+Context updated 2026-10-09, Asia/Shanghai. Repository branch: `main`; latest implementation release: `v0.1.2` at commit `cdbce1bf53298ff94dba0b6713270dd5b4493c90`. App sources were clean at the start of this merge; no Git remote is configured. Current engineering objective: validate and refine the local desktop prototype across the intended desktop platforms before implementing LAN synchronization. This request only consolidates context; it does not implement further features.
+
+Source precedence: current code and the dated October 4–5 commits supersede the initial October 3 implementation report where they differ. Historical results below are attributed to their original run or commit; this context update did not rerun builds or test suites.
+
+## Background
+
+### Repository and Structure
+
+Repository: `D:\01\MyProjects\SuperClipboard`. The user requested Git management; repository-local commit identity is `Cabbaken Qiu <cabbaken@outlook.com>`.
+
+| Area | Responsibility |
+| --- | --- |
+| [README.md](D:/01/MyProjects/SuperClipboard/README.md) | Setup, user behavior, packaging, and capability limits; its test-count paragraph still describes the initial prototype. |
+| [Product design](D:/01/MyProjects/SuperClipboard/docs/SuperClipboard-product-design-2026-10-02.md) | Confirmed requirements, platform roles, staged delivery, proposed LAN/transfer design, and acceptance scenarios. |
+| [docs](D:/01/MyProjects/SuperClipboard/docs) | Three additional competitor/research/feature-addition reports dated October 1; research references rather than current implementation status. |
+| [main.ts](D:/01/MyProjects/SuperClipboard/src/main.ts), [App.vue](D:/01/MyProjects/SuperClipboard/src/App.vue), [SidePanel.vue](D:/01/MyProjects/SuperClipboard/src/SidePanel.vue) | Select main/side UI, full library/preferences, and compact recovery panel. Native selection uses the window label; browser preview uses `?panel=side`. |
+| [domain](D:/01/MyProjects/SuperClipboard/src/domain), [adapters](D:/01/MyProjects/SuperClipboard/src/adapters) | Shared types/schema, browser SQLite operations, shortcut recording, browser/native bridges. |
+| [components](D:/01/MyProjects/SuperClipboard/src/components) | Lazy image previews/thumbnails and shortcut editor. Object URLs are released when replaced/unmounted. |
+| [style.css](D:/01/MyProjects/SuperClipboard/src/style.css), [side-panel.css](D:/01/MyProjects/SuperClipboard/src/side-panel.css) | Shared light/dark tokens, text sizing, selection, hover, error, and compact-panel layout. ShortcutEditor and App also contain scoped control/error styles. |
+| [store.rs](D:/01/MyProjects/SuperClipboard/src-tauri/src/store.rs), [models.rs](D:/01/MyProjects/SuperClipboard/src-tauri/src/models.rs) | Native SQLite, payloads, search, retention, preferences, archive validation/import/export. |
+| [native.rs](D:/01/MyProjects/SuperClipboard/src-tauri/src/native.rs), [desktop.rs](D:/01/MyProjects/SuperClipboard/src-tauri/src/desktop.rs) | Clipboard worker, publishing, source attribution, Tauri IPC, tray, singleton, global shortcut, windows, data location. |
+| [caret.rs](D:/01/MyProjects/SuperClipboard/src-tauri/src/caret.rs), [panel_layout.rs](D:/01/MyProjects/SuperClipboard/src-tauri/src/panel_layout.rs) | Windows editing-caret detection; monitor/work-area/DPI-aware side-panel placement. |
+| [scripts](D:/01/MyProjects/SuperClipboard/scripts), [tests](D:/01/MyProjects/SuperClipboard/tests), [Rust tests](D:/01/MyProjects/SuperClipboard/src-tauri/tests) | Environment setup, build/package/version commands, paused native fixture, storage and UI validation. |
+
+Storage schema 1 has `meta`, `payloads`, `events`, and `settings`. Event IDs remain distinct for repeated copies; payloads deduplicate using SHA-256 of MIME type + a NUL separator + original bytes. Search is a case-insensitive literal substring over full plain text and file names/paths, including short Chinese/punctuation queries; it is not OCR or FTS5. Ordering uses `COALESCE(captured_at,observed_at)` descending with an ID tie-breaker. Startup observations have no invented original capture time.
+
+### Build
+
+Run from the repository root. Windows:
+
+```powershell
+.\scripts\setup.ps1 -Rust
+# If MSVC C++ tools/Windows SDK are unavailable; requires 7-Zip:
+.\scripts\setup-gnu.ps1
+.\scripts\dev.ps1 -Web -Build
+.\scripts\dev.ps1 -Build
+.\scripts\package.ps1
+```
+
+Normal Windows builds need MSVC C++ build tools and Windows SDK. This workspace uses the portable GNU alternative in `env/mingw64`; the development script selects `stable-x86_64-pc-windows-gnu` when that compiler exists. All Rust artifacts go to `env/target`. Release size settings: `opt-level = "s"`, thin LTO, stripping, one codegen unit. Library crate type is only `rlib`; adding `cdylib`/`staticlib` is not a completed mobile integration.
+
+macOS/Linux:
+
+```bash
+bash scripts/setup.sh --rust
+bash scripts/dev.sh --build
+```
+
+macOS needs Xcode Command Line Tools. Ubuntu CI prerequisites: `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libxcb1-dev`. The Windows/macOS/Ubuntu 22.04 CI matrix exists, but its execution is not established by this context.
+
+Release versions must agree across `package.json`, Cargo package/lockfile, Tauri config, and `mainBinaryName`. `pnpm version:check` validates them; `pnpm desktop:build` checks before building. The version command accepts stable `X.Y.Z` values without prefixes or prerelease suffixes. For the next distributed version, use `pnpm version:set 0.1.3`, then build/package. Packaging rejects stale executable metadata and existing release directories/ZIPs/checksums; use a new version instead of overwriting a release.
+
+### Run
+
+Windows development: `.\scripts\dev.ps1`; browser development: `.\scripts\dev.ps1 -Web`. macOS/Linux: `bash scripts/dev.sh` or `bash scripts/dev.sh --web`. Vite development port is `127.0.0.1:1420`; production preview is `pnpm preview --port 1421`. Browser side-panel preview: `http://127.0.0.1:1420/?panel=side`.
+
+Current portable release: [SuperClipboard-0.1.2-windows-x64.zip](D:/01/MyProjects/SuperClipboard/env/build/SuperClipboard-0.1.2-windows-x64.zip). Extract into a writable folder and run `SuperClipboard-0.1.2.exe`. Keep `WebView2Loader.dll` and `portable.flag` beside it. The Windows package needs Microsoft Edge WebView2 Runtime and is unsigned. `portable.flag` selects `data/history.sqlite3` beside the executable; `SUPERCLIPBOARD_DATA_DIR` overrides this, otherwise Tauri app-data storage is used. Live SQLite WAL/SHM sidecars are expected. Export a snapshot instead of copying a live DB. Quit from the tray before moving/updating the portable installation, and preserve its `data/` folder.
+
+The user's terminology is **side panel** for the compact shortcut interface and **main panel** for the full library/settings interface. The default `CommandOrControl+Shift+Space` toggles the side panel. Click/Enter copies and closes it only after successful clipboard publication; Escape or losing focus dismisses it. The side panel is 400×540 logical pixels, opens beside a Windows editing caret when exposed, falls back to the pointer, and clamps/flips within the monitor work area. Other platforms currently use pointer fallback. The main window is 1160×780, minimum 740×560; a left click on the tray icon opens it. Closing either window hides it; tray Quit exits.
+
+Main panel provides the library, preferences, archive tools, app/type filters, deletion, and local-only flags. Both panels provide right-click Copy, Copy plain text, and Pin/Unpin actions on the clicked block; the main menu also provides Delete. Images render inline as list thumbnails and in the main detail pane. Both panels support search/arrows. Enter performs normal Copy; Ctrl/Cmd+Enter invokes Copy plain text only when that representation exists, and does nothing for an image-only block. Copy in the main panel leaves the library open; successful copy in the side panel closes it.
+
+Preferences previews Dark/Light immediately; Cancel restores saved appearance. The global shortcut is editable with a physical-key recorder, **Type shortcut**, and **Reset default**. Use Type shortcut for combinations such as `Alt+Space` that native window menus intercept during recording. Save applies the new registration immediately; errors remain visible in Preferences and leave the previous working shortcut available. Cancelling editing retains saved settings.
+
+### Validation
+
+```powershell
+.\scripts\dev.ps1 -Test
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path $PWD 'env/playwright'
+pnpm exec playwright install chromium
+pnpm test:e2e
+pnpm version:check
+```
+
+Unix storage tests: `bash scripts/dev.sh --test`; set `PLAYWRIGHT_BROWSERS_PATH="$PWD/env/playwright"` before browser installation/tests. Direct Rust core command, after setting the project-local Cargo/Rustup/toolchain environment: `cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --test store`.
+
+Current source declares **17 TypeScript tests** (9 history, 3 export, 5 shortcut), **14 Rust tests** (7 store, 7 placement), and **27 Playwright cases** (5 app, 7 side panel, 7 UX, 8 shortcut). These counts were checked during the context update; the suites were not rerun. Playwright uses the production interface on port 1421, writes traces/results under `env/test-results`, and may reuse a local server; keep the served build current. Native IPC mocks test UI command behavior, not actual OS clipboard fidelity.
+
+Recorded results, preserving chronology:
+
+- October 3 initial prototype: 9 TS + 7 Rust + 5 browser tests passed; isolated native IPC/SQLite/Unicode/source search/pins/pause/browser-native archive interoperability and portable data placement passed. Capture was paused during that fixture. The Vite development watcher fix was also exercised.
+- October 4 commit `d13e114`: reports 17 TS, 24 browser, 14 Rust tests, production build, and native Windows shortcut alias/conflict/startup-retry/replacement/restart checks. Commit `0976a27`: reports 17 TS, 27 browser tests, and typed `Alt+Space` native activation/restart checks.
+- October 5 `v0.1.1` commit `6d3204e`: reports 17 TS tests, version-update/mismatch/invalid-input fixtures, stale-binary/overwrite rejection, production and Windows builds, and archive/checksum verification; all 18 previous release files retained their hashes.
+- October 5 `v0.1.2` commit `cdbce1b`: reports 17 TS and all 27 browser tests; 74 computed text-contrast checks with minimum 4.65:1 in sampled states, including hover; side/narrow-main/context-menu/preferences/theme-preview/Cancel visual checks; production and Windows release builds; executable/ZIP/checksum validation; all 27 previous release files retained their hashes. These are commit-recorded results, not fresh runs on October 9 or proof of universal accessibility.
+- This context update: `pnpm version:check` passed for 0.1.2; package executable FileVersion/ProductVersion are 0.1.2; ZIP contents and SHA-256 match. ZIP contains only the versioned executable, loader, flag, and README, with no history. Executable is 7,447,552 bytes; ZIP is 3,360,518 bytes. These sizes exclude the installed WebView runtime and do not measure RAM.
+
+No performance baseline exists. Proposed design targets, not achieved measurements: warm panel opening and first-page search p95 ≤200 ms; baseline 10,000 text events + 100 image events with documented payload sizes. Measure release builds including WebView/helper processes, hidden/visible panels, peak capture memory, idle CPU/writes, and retention/cleanup cycles. Use an isolated store with retention high enough to retain the benchmark dataset.
+
+The native smoke helper `node scripts/native-smoke.mjs --prepare` writes a paused fixture under `env/qa/native`; its normal mode connects to WebView2 CDP on port 9225. Launch a separate test copy with matching isolated data, `SUPERCLIPBOARD_START_HIDDEN=1`, `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9225`, and a separate `WEBVIEW2_USER_DATA_FOLDER`. The helper is not a standalone launcher; prepare only after stopping the prior fixture process and resolving its test-only WAL files. Never use it against the user's production history or replace/read their clipboard for unrelated tests.
+
+Local QA evidence is under ignored `env/tmp/` and may not survive another checkout. `manual-shortcut-fix-20261004/native-restart-result.json` records successful typed Alt+Space saving, invalid-input rollback, physical activation without the native menu, and restart persistence. Its `input.ps1` checks the owned test process is foreground, holds keys for 80 ms, and releases them in `finally`. `theme-review-20261005/release-contrast-report.json`, `release-visual-checks.json`, and `release-screenshots/` cover the compiled 0.1.2 interface; `preview.html` is the earlier before/after review gallery. Wait for CSS transitions to finish before measuring hover contrast. These artifacts supplement the dated results above; they are not additional tests run by this context merge.
+
+### Environment and Constraints
+
+- Verified host tools: Node.js `v24.19.0`, pnpm `11.19.0`, Rust `1.99.0 (b940084d7 2026-09-28)`. Cargo manifest specifies edition 2021 and `rust-version = "1.85"`; the minimum-version build is not independently verified. Native clipboard library is `clipboard-rs 0.3.5`; rusqlite uses bundled SQLite and backup support.
+- User requires the project environment in `env/`: dependencies, package/cache/state stores, Cargo/Rustup/GNU toolchains, builds, browsers, QA profiles, screenshots, and temp files. Root `node_modules` must be a junction/symlink to `env/node_modules`. pnpm 11 configuration uses `pnpm-workspace.yaml`, `nodeLinker: hoisted`, and `allowBuilds: { esbuild: true }`; do not restore the broken isolated-link layout or rely solely on legacy `.npmrc`/`onlyBuiltDependencies` settings. Host Node/pnpm and OS GUI prerequisites remain external.
+- Preserve `CARGO_HOME`, `RUSTUP_HOME`, `CARGO_TARGET_DIR`, and `PLAYWRIGHT_BROWSERS_PATH` settings established by scripts. TEMP/TMP/TMPDIR and Vite cache are project-local. Setup does not permanently change the user's PATH or replace unrelated dependency directories.
+- Capture uses notifications plus a bounded 32-request worker queue. Persistent clipboard context supports ownership lifetime; DB/payload operations run off the UI thread. Queue overflow can skip an update and reports that state. Search is still a linear substring scan; browser persistence reloads/saves SQLite snapshots rather than incrementally persisting rows.
+- Limits: 32 MiB per accepted representation, 50 million image pixels, 256 MiB archive import, 100,000 imported events / 400,000 payloads. Default retention is 1,000 unpinned clips; `0` means no count limit. Pins survive retention and Clear Unpinned. Oversize rejection is not a peak-decoding-memory guarantee.
+- Windows source attribution uses the clipboard owner's process, which can be a helper or unavailable. macOS/Linux attribution currently records Unknown. Browser capture is explicit/user initiated, requires browser capabilities/secure context for clipboard APIs, and cannot publish real filesystem references or register a global shortcut.
+- User requires approval before editing existing files; the request authorizes this context document, not unrelated code/docs. Original product/research documents are design references. Keep replies direct and concrete; distinguish implemented behavior, reported evidence, proposals, and unverified platform behavior.
+- Builds do not establish which executable the user is currently running. Preserve the user's running app/history during QA; use an owned isolated fixture. To use a new portable release, quit the installed app from its tray and preserve `data/` when updating program files.
+
+## Current Status
+
+- Local desktop/browser prototype implemented and packaged as v0.1.2; newer work includes side-panel/caret placement, context menus, plain-text shortcuts, thumbnails, shortcut editing, versioned packaging, and readable neutral light/dark themes with blue accents.
+- Windows builds/runtime and specific shortcut behavior have recorded validation. macOS/Linux execution, the full source-app clipboard matrix, and performance budgets remain unverified. The all-desktop Stage 1 acceptance gate is therefore not established.
+- No active source/build blocker is recorded. GNU resource-manifest warning remains nonfatal. Platform validation needs additional environments.
+- LAN networking, native mobile editions, automatic paste, encryption, and signed installers are not implemented. Next milestone is a tested desktop support matrix and measured local baseline; then implement Stage 2 against the design.
+
+## Problems
+
+### Windows GNU linking and release resources
+
+- **Status:** monitoring
+- **Observed:** Host MSVC installation lacked usable C++ compiler/SDK; GNU linking of a `cdylib` hit an export-ordinal failure. Successful release builds still warn `.rsrc merge failure: multiple non-default manifests`.
+- **Investigation:** Portable GNU toolchain allowed native compilation; removing unnecessary library export targets eliminated the linker failure.
+- **Root cause:** Missing host prerequisites and excessive DLL exports; duplicate non-default resource manifests remain an observed linker warning.
+- **Resolution:** Project-local GNU setup; retain `crate-type = ["rlib"]` for the desktop prototype.
+- **Result:** Windows release/runtime passed initial validation; later Windows builds are reported successful through v0.1.2.
+- **Remaining:** Clean release resources; separately assess library targets for native mobile packaging.
+- **Blocked by:** None
+
+### Windows archive flush failed
+
+- **Status:** resolved
+- **Observed:** Native archive export failed during final flush.
+- **Investigation:** The snapshot existed; flushing a read-only file handle was the failing operation.
+- **Root cause:** `sync_all()` used a handle opened without write access on Windows.
+- **Resolution:** Open the completed temporary snapshot with read/write access, flush, then publish without removing an existing destination. Existing archive destinations require a new filename.
+- **Result:** Store round trips and initial real native/browser archive interoperability passed.
+- **Remaining:** None identified
+- **Blocked by:** None
+
+### Browser cross-tab writes lost or closed the active database
+
+- **Status:** resolved
+- **Observed:** BroadcastChannel reload could close/replace History during asynchronous capture/import, causing failed queries or loss of a successful mutation.
+- **Investigation:** Reload initially waited separately from mutations and closed before awaiting IndexedDB load.
+- **Root cause:** Reload/mutation operations did not share the same local queue and cross-tab Web Lock.
+- **Resolution:** Enqueue both operations before acquiring the lock; construct replacement history after loading, then swap/close. Roll back failed persistence to the previous snapshot.
+- **Result:** Repeated concurrent writes from two browser tabs passed; regression remains in the current suite.
+- **Remaining:** None identified
+- **Blocked by:** None
+
+### Sensitive-content checks covered the wrong clipboard update
+
+- **Status:** resolved
+- **Observed:** A clipboard change between privacy-marker reads and sequence sampling could save newly excluded content.
+- **Investigation:** Privacy/source reads were outside the Windows sequence window.
+- **Root cause:** Sequence was sampled after sensitive-content checks.
+- **Resolution:** Sample before marker/source/payload reads; reject an inconsistent end sequence. Windows self-publication suppression uses sequence IDs; other platforms use a bounded recent-write marker check rather than permanent content suppression.
+- **Result:** Fix compiled in the Windows release; paused fixture validated capture refusal. A deterministic native race stress test was not recorded.
+- **Remaining:** Cross-platform coherent-snapshot/marker fidelity testing.
+- **Blocked by:** None
+
+### Capture could commit after pause or app exclusion changed
+
+- **Status:** resolved
+- **Observed:** Settings could be saved during payload hashing, followed by an unwanted capture commit.
+- **Investigation:** Initial preferences check released the DB lock before validation/hashing and insertion.
+- **Root cause:** The capture transaction did not recheck current preferences.
+- **Resolution:** Check pause/source exclusion again inside the insertion transaction before writing payloads/events.
+- **Result:** Store tests and reviewed native build passed; no deterministic concurrency stress result is recorded.
+- **Remaining:** Targeted runtime stress validation if the capture pipeline changes.
+- **Blocked by:** None
+
+### Imported events lacked a usable representation
+
+- **Status:** resolved
+- **Observed:** Native import accepted image/file/text blocks without content matching their kind, producing uncopyable blocks.
+- **Investigation:** Hash/reference checks alone did not enforce the content-kind contract; the browser importer already enforced it.
+- **Root cause:** Missing native kind/content validation before merge.
+- **Resolution:** Require the appropriate image, nonempty file list, or plain/rich-text representation before the merge transaction.
+- **Result:** Regressions pass for all three invalid kinds without changing retained history; HTML-only text remains accepted.
+- **Remaining:** Preserve browser/native validation parity when schemas change.
+- **Blocked by:** None
+
+### Linux file URIs mishandled special characters
+
+- **Status:** monitoring
+- **Observed:** Bare file paths could publish `#`, `%`, or newline characters as malformed/different URI references.
+- **Investigation:** clipboard-rs X11 implementation prefixes bare paths with `file://` without escaping.
+- **Root cause:** URI encoding was left to a library path that did not perform it.
+- **Resolution:** Linux publication uses `Url::from_file_path()`; other platforms retain their native file representation path.
+- **Result:** Source fix present; Linux runtime paste verification is not recorded.
+- **Remaining:** Test special-character files/folders in the supported Linux file managers.
+- **Blocked by:** Linux runtime validation environment
+
+### Vite watched locked build and WebView files
+
+- **Status:** resolved
+- **Observed:** Development server crashed with `EBUSY` while watching native QA WebView files; generated build HTML also caused irrelevant reloads.
+- **Investigation:** Custom project-local environment sat inside Vite's watched tree.
+- **Root cause:** `env/` was not excluded from watching.
+- **Resolution:** Preserve `server.watch.ignored: ['**/env/**']` in Vite config.
+- **Result:** Development server and Vue compilation passed with environment writes ignored.
+- **Remaining:** None identified
+- **Blocked by:** None
+
+### Native menus intercepted shortcut recording
+
+- **Status:** resolved
+- **Observed:** Recording `Alt+Space` could open the Windows native window menu instead of capturing the desired combination.
+- **Investigation:** Key recording alone cannot reliably intercept every OS/window shortcut. A local RegisterHotKey probe established Alt+Space availability at that time and immediately unregistered its successful registration; availability can change. Error 1409 indicates an unavailable/reserved combination, not its owner. Native activation was checked in an isolated app and after restart; test input needs readiness and a held key press rather than instantaneous down/up events.
+- **Root cause:** Native key handling precedes or consumes the relevant WebView event.
+- **Resolution:** Add Type shortcut alongside the physical-key recorder; preserve Reset, Cancel, and native validation on Save. Enter while editing must not trigger an app action.
+- **Result:** October 4 commit and `native-restart-result.json` report typed Alt+Space activation without the native menu and persistence after restart; browser regressions cover manual entry and errors.
+- **Remaining:** Supported shortcut matrix on other platforms.
+- **Blocked by:** None
+
+### Shortcut aliases and failed replacement disturbed preferences
+
+- **Status:** resolved
+- **Observed:** Different spellings of one combination could be treated as replacements; startup registration failures could obstruct unrelated settings or lose the old working shortcut.
+- **Investigation:** String comparison differed from parsed native hotkey identity.
+- **Root cause:** Registration/persistence needed canonical identity and failure rollback.
+- **Resolution:** Compare parsed Shortcut IDs, register the candidate first, persist settings, unregister the previous distinct shortcut only after success, and release a newly registered candidate if persistence fails. Retry unavailable startup registration without blocking unrelated preferences.
+- **Result:** October 4 commit reports alias/conflict/replacement/startup-retry/restart checks; UI tests keep Preferences open for correction.
+- **Remaining:** None identified
+- **Blocked by:** None
+
+### Export cancellation could imply success
+
+- **Status:** resolved
+- **Observed:** Clicking Export history showed "History exported" even after cancelling the native save dialog.
+- **Investigation:** Export adapters/UI required an explicit outcome rather than treating every resolved call as a save.
+- **Root cause:** Missing distinction between cancellation, completed file write, and initiated download.
+- **Resolution:** Return `cancelled`, `exported`, or `download-started`; cancel is silent, native success follows completed writing, and write failures remain errors.
+- **Result:** Three unit cases and side-panel export browser coverage are present; later commit validation includes them.
+- **Remaining:** None identified
+- **Blocked by:** None
+
+### Theme text and action states lacked readable contrast
+
+- **Status:** resolved
+- **Observed:** Earlier green-tinted palettes and small labels needed stronger contrast; primary-button hover and danger text required consistent treatment.
+- **Investigation:** Sampled main/side/preferences/menu states were inspected against the compiled UI. Earlier light-theme secondary text (`#849086`) was around 3:1 against its surfaces; primary text was already readable. Hover checks waited for transitions to finish rather than sampling the normal button state.
+- **Root cause:** Weak secondary-text contrast and small labels; generic hover mixing could lighten primary fills too far, and one danger token could not serve both readable text and filled buttons.
+- **Resolution:** v0.1.2 uses neutral light/dark surfaces and blue accents, with 15 px base text, generally 13 px metadata, 16 px detail text, and smaller 11–12 px compact hints. Light secondary text is `#526079`; dark secondary text is `#a8b5ca`. Separate primary/hover and danger text/fill tokens keep action states readable.
+- **Result:** Commit reports 74 computed checks, minimum 4.65:1, plus visual and preview/Cancel checks.
+- **Remaining:** Accessibility audit across custom backgrounds, assistive tools, and platform rendering.
+- **Blocked by:** None
+
+### Distributed builds needed immutable versioned artifacts
+
+- **Status:** resolved
+- **Observed:** The executable was unversioned and successive builds reused 0.1.0 with date/feature suffixes on ZIPs, making releases hard to distinguish and risking stale packaging or overwritten distribution/history.
+- **Investigation:** Metadata, executable names, and package paths required one synchronized version contract.
+- **Root cause:** Release naming/version validation was not enforced across components.
+- **Resolution:** Since v0.1.1, version commands synchronize all metadata; packager checks embedded versions and writes a fresh program-only package without overwriting prior release paths.
+- **Result:** Commit reports mismatch/stale/overwrite fixtures and prior-release hash preservation. Current 0.1.2 metadata, ZIP entries, and checksum were verified during this context update.
+- **Remaining:** Signed distribution and installer/runtime deployment policy.
+- **Blocked by:** None
+
+## Pending and External Dependencies
+
+### Additional desktop runtime environments
+
+- **Status:** waiting
+- **Waiting for:** macOS and Linux runners/devices covering the eventual supported OS, compositor, and file-manager matrix.
+- **Owner:** Unknown
+- **Why it matters:** Windows evidence does not establish cross-platform capture, file paste, shortcut, focus, or deployment correctness.
+- **Next action:** Run CI/core suites and native acceptance cases on those environments; publish actual capabilities and gaps. Test X11 and Wayland separately.
+
+## Decisions and Constraints
+
+- Product targets Windows/macOS/Linux together; Windows is the validated host, not a decision to make the product Windows-first. A shared visual direction is desired for mobile/web. Fast/small/low overhead remains a preference, but is not the overriding product priority; functionality, portability, and usable UI matter.
+- Preserve complete accepted representations together in one block. File/folder history stores original paths/metadata, not file contents or a historical file snapshot; missing/changed sources produce actionable errors. Copy paths is a fallback. No silent text truncation.
+- Default activation copies to the OS clipboard; the user pastes into the target app. The user chose successful Copy and close for the side panel; the main panel stays available. Place shortcut invocation near the editing caret or pointer. Automatic paste/focus restoration is future work. Pinned clips retain chronological ordering in All, with a separate Pinned view.
+- `.scclip` is a versioned standalone SQLite snapshot, not a copied live WAL file. It carries events/payloads/pin/local-only flags but excludes preferences and the local device-identity setting. Import validates before transactional merge; existing local event IDs and flags win. Receiving retention applies after import. Storage and archives are currently unencrypted; manual export includes local-only blocks.
+- Browser storage is local IndexedDB plus SQL.js snapshots, with Web Locks/BroadcastChannel. Browser capabilities are deliberately explicit; mobile web UI is not a native background clipboard manager.
+- Stage 2 design: each peer keeps its own DB; pair/trust approved devices, offer Sync Now and Sync on Startup, eagerly synchronize text/images, and transfer file/folder bytes on demand. Show device/source provenance; an IP alone is not stable identity or authorization. Do not synchronize live DB files or automatically mirror another device's current OS clipboard.
+- Use stable event IDs, payload hashes, ordered changes/cursors, and tested mutable-state revisions for future LAN reconciliation; wall-clock timestamps alone are insufficient. Separate local retention from shared deletion, with tombstones for offline peers. Preserve local-only exclusions.
+- LocalSend-style means direct LAN discovery/acceptance/streaming/integrity/progress/cancellation. Exact LocalSend interoperability is not decided. Remote selection needs a control request; publish completed received local file references after transfer, not a foreign path/IP. Folder manifests, safe relative paths, changed/offline sources, temporary-file cleanup, and cache policy need implementation.
+- Native iOS/iPadOS is a later companion edition with explicit/user-initiated capture/copy; desktop-style continuous capture is not a promised mobile capability. Encryption at rest, native mobile, Wayland integration, exact historical file snapshots, and transfer resume are not implemented.
+- Preserve older releases and user data. Do not run the packager again at an existing version to replace its files; increment the version for another distributed build. Do not mutate global toolchains/settings as a substitute for the project-local environment.
+
+## Next Actions
+
+1. Validate text/HTML/RTF/image/file/folder copy and paste, busy clipboard behavior, source exclusions, privacy markers, and shortcut/panel behavior across representative Windows source apps and elevation/DPI/monitor configurations. Reuse isolated fixtures.
+2. Obtain macOS/Linux runtime evidence, including file URLs with special characters, X11/Wayland behavior, deployment prerequisites, and source-attribution capabilities; establish the published support matrix.
+3. Collect the release performance baseline and large-item/retention/storage stress results before promising latency, RAM, or disk budgets. Keep proposed targets separate from measurements.
+4. Reconcile the README's historical test-count paragraph with the newer commit records when editing that file is authorized; preserve current suite counts and evidence attribution here.
+5. Resolve the Stage 2 product/protocol questions below, then implement paired manual/startup sync and on-demand transfer with duplicate, offline, cancellation, and deletion acceptance tests. This is planned work, not work started by the context-writing request.
+6. For the next distributed change, bump to a fresh version, validate/build, and package without overwriting v0.1.2 or earlier releases. Address signing/resource warnings as release hardening proceeds.
+
+## Open Questions and Conflicts
+
+- README still says 9 TS / 7 Rust / 5 browser tests from the initial run. More recent commits report 17 TS / 27 browser and an earlier 14-Rust run; current source declares 17/27/14. Prefer those dated records for later status, without claiming every suite was rerun for v0.1.2 or during this update. The last-run JSON alone has no suite count or commit identity.
+- Product/distribution name and licensing: a Microsoft Store product already uses SuperClipboard; the working project name does not settle public naming or legal availability.
+- Minimum OS versions/architectures/Linux environments and first public mobile/web scope remain undecided. Browser edition standalone versus desktop companion is also open.
+- LAN protocol/version compatibility, mutable-state conflict rules, tombstone/retired-peer policy, transfer/cache limits, encryption requirements, and exact LocalSend interoperability need explicit decisions. Prototype import's local-wins rule is not a LAN conflict protocol.
+- The design still lists default shortcut, retention, archive extension/schema, and capture limits as open; the prototype now has concrete defaults above. Treat them as implemented defaults, not immutable final product policy.
+
+## Excluded or Low-Relevance Information
+
+- Earlier C#/WinUI/Avalonia and other stack proposals are superseded by the selected Vue/Tauri/Rust/SQLite implementation; preserve the design goal rather than reopening stack selection.
+- Detailed competitor/store claims and individual feedback remain in the research reports. They were not independently benchmarked and are not current product capability evidence.
+- Initial absence of Git, fixed `superclipboard.exe` naming, and early 0.1.0-only delivery instructions are superseded by the current repository and versioned releases.
+- Temporary usage-limit approval failures and already-finished test-process locks do not constitute active blockers. Credentials, personal clipboard contents, unrelated project memories, and transient process IDs are excluded.
