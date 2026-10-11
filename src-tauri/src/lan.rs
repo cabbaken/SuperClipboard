@@ -135,6 +135,8 @@ pub struct Lan {
     configuration: Mutex<()>,
     message: Mutex<String>,
     notify: Arc<dyn Fn() + Send + Sync>,
+    automatic: bool,
+    live_jobs: Arc<AtomicUsize>,
 }
 pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
@@ -188,6 +190,13 @@ fn address(s: &str) -> Result<SocketAddr> {
 }
 impl Lan {
     pub fn new(store: Arc<Store>, notify: impl Fn() + Send + Sync + 'static) -> Result<Arc<Self>> {
+        Self::create(store, notify, true)
+    }
+    fn create(
+        store: Arc<Store>,
+        notify: impl Fn() + Send + Sync + 'static,
+        automatic: bool,
+    ) -> Result<Arc<Self>> {
         let identity = match store.lan_get::<Identity>("identity")? {
             Some(v) if v.private.len() == 32 && v.public.len() == 32 => v,
             Some(_) => return Err("LAN device identity is damaged.".into()),
@@ -213,6 +222,8 @@ impl Lan {
             configuration: Mutex::new(()),
             message: Mutex::new(String::new()),
             notify: Arc::new(notify),
+            automatic,
+            live_jobs: Arc::new(AtomicUsize::new(0)),
         }))
     }
     pub fn config(&self) -> Result<Config> {
@@ -245,7 +256,9 @@ impl Lan {
             peers.retain(|p| p.id != peer.id);
             peers.push(peer);
             Ok(())
-        })
+        })?;
+        self.store.changes.wake();
+        Ok(())
     }
     fn refresh_peer(&self, peer: Peer) -> Result<()> {
         self.store.lan_update("peers", |peers: &mut Vec<Peer>| {
@@ -301,7 +314,7 @@ impl Lan {
             self.stop()?;
         }
         if let Some(listener) = listener {
-            self.start_listener(listener)?;
+            self.start_listener(listener, true)?;
         }
         self.message.lock().map_err(err)?.clear();
         (self.notify)();
@@ -313,8 +326,8 @@ impl Lan {
         if config.enabled {
             let listener = TcpListener::bind(("0.0.0.0", config.port))
                 .map_err(|e| format!("LAN port could not be opened: {e}"))?;
-            self.start_listener(listener)?;
-            if config.sync_on_startup {
+            self.start_listener(listener, config.sync_on_startup)?;
+            if config.sync_on_startup && !self.automatic {
                 let lan = self.clone();
                 thread::spawn(move || {
                     for peer in lan.peers().unwrap_or_default() {
@@ -332,12 +345,22 @@ impl Lan {
         }
         *self.invitation.lock().map_err(err)? = None;
         self.pending.lock().map_err(err)?.clear();
+        self.store.changes.wake();
         Ok(())
     }
-    fn start_listener(self: &Arc<Self>, listener: TcpListener) -> Result<()> {
+    fn start_listener(self: &Arc<Self>, listener: TcpListener, startup: bool) -> Result<()> {
         let port = listener.local_addr().map_err(err)?.port();
         let alive = Arc::new(AtomicBool::new(true));
         *self.runtime.lock().map_err(err)? = Some((alive.clone(), port));
+        if self.automatic {
+            crate::live_sync::start(
+                Arc::downgrade(self),
+                self.store.changes.clone(),
+                alive.clone(),
+                self.live_jobs.clone(),
+                startup,
+            );
+        }
         let discovery_alive = alive.clone();
         let lan = self.clone();
         let active = Arc::new(AtomicUsize::new(0));
@@ -526,6 +549,7 @@ impl Lan {
             peers.retain(|p| p.id != id);
             Ok(())
         })?;
+        self.store.changes.wake();
         (self.notify)();
         Ok(())
     }
@@ -538,7 +562,10 @@ impl Lan {
                 .ok_or("Device is not paired.")?;
             peer.address = endpoint.to_string();
             Ok(())
-        })
+        })?;
+        self.store.changes.wake();
+        (self.notify)();
+        Ok(())
     }
     fn hello(&self, operation: &str, secret: String) -> Hello {
         let config = self.config().unwrap_or_default();
@@ -628,7 +655,7 @@ impl Lan {
         let _operation = self
             .operation
             .try_lock()
-            .map_err(|_| "Another sync or transfer is running. Try again shortly.")?;
+            .map_err(|_| crate::live_sync::BUSY)?;
         if hello.operation == "files" {
             return transfer::serve(&self.store, channel);
         }
@@ -670,11 +697,13 @@ impl Lan {
         Ok(())
     }
     pub fn sync_peer(&self, id: &str) -> Result<SyncResult> {
+        self.sync_peer_inner(id, None)
+    }
+    pub(crate) fn sync_peer_live(&self, id: &str, alive: Arc<AtomicBool>) -> Result<SyncResult> {
+        self.sync_peer_inner(id, Some(alive))
+    }
+    fn sync_peer_inner(&self, id: &str, alive: Option<Arc<AtomicBool>>) -> Result<SyncResult> {
         self.enabled()?;
-        let _operation = self
-            .operation
-            .try_lock()
-            .map_err(|_| "Another sync or transfer is running. Try again shortly.")?;
         let mut peer = self
             .peers()?
             .into_iter()
@@ -686,6 +715,14 @@ impl Lan {
                 &self.identity,
                 Some(&peer.public_key),
             )?;
+            channel.alive = alive.clone();
+            // Offline connects and handshakes must not hold the shared history/
+            // file-operation lock and delay another reachable peer or a Copy.
+            let _operation = self
+                .operation
+                .try_lock()
+                .map_err(|_| crate::live_sync::BUSY)?;
+            self.authorized(&peer.id, &peer.public_key)?;
             channel.authorization =
                 Some((self.store.clone(), peer.id.clone(), channel.key.clone()));
             channel.send_json(&self.hello("sync", String::new()))?;
@@ -716,16 +753,37 @@ impl Lan {
             let sent: usize = channel.answer()?;
             Ok(SyncResult { received, sent })
         })();
+        if alive
+            .as_ref()
+            .is_some_and(|alive| !alive.load(Ordering::SeqCst))
+        {
+            return result;
+        }
         match &result {
             Ok(_) => {
                 peer.last_sync = Some(now());
                 peer.error.clear();
             }
+            Err(error) if error == crate::live_sync::BUSY => return result,
             Err(error) => peer.error = format!("Sync failed: {error}"),
         }
         // Do not recreate a peer removed while this connection was in flight.
         if self.authorized(&peer.id, &peer.public_key).is_ok() {
-            self.refresh_peer(peer)?;
+            self.store.lan_update("peers", |peers: &mut Vec<Peer>| {
+                if let Some(current) = peers
+                    .iter_mut()
+                    .find(|p| p.id == peer.id && p.public_key == peer.public_key)
+                {
+                    // An old failed connection must not undo an address correction.
+                    if current.address == peer.address {
+                        current.error = peer.error.clone();
+                    }
+                    if result.is_ok() {
+                        current.last_sync = peer.last_sync;
+                    }
+                }
+                Ok(())
+            })?;
         }
         (self.notify)();
         result
@@ -769,6 +827,7 @@ pub(crate) struct Channel {
     authorization: Option<(Arc<Store>, String, String)>,
     pub(crate) sharing: Option<String>,
     control: Option<Control>,
+    alive: Option<Arc<AtomicBool>>,
 }
 fn valid_requests(requests: &[String], items: &[Revision]) -> bool {
     let available: HashSet<_> = items.iter().map(|r| &r.id).collect();
@@ -865,9 +924,17 @@ impl Channel {
             authorization: None,
             sharing: None,
             control: None,
+            alive: None,
         })
     }
     pub(crate) fn check(&self) -> Result<()> {
+        if self
+            .alive
+            .as_ref()
+            .is_some_and(|alive| !alive.load(Ordering::SeqCst))
+        {
+            return Err("LAN sharing stopped.".into());
+        }
         if let Some(control) = &self.control {
             control.check()?;
         }
@@ -999,6 +1066,9 @@ impl Channel {
 }
 
 #[cfg(test)]
+#[path = "live_sync_tests.rs"]
+mod live_tests;
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use crate::models::{Capture, Query};
@@ -1059,9 +1129,12 @@ pub(crate) mod tests {
         assert_eq!(invitation.address, "100.101.102.103:45877");
     }
     pub(crate) fn fixture(dir: &std::path::Path, name: &str) -> Arc<Lan> {
-        let lan = Lan::new(
+        // Explicit/manual transport fixtures keep their deterministic assertions;
+        // live-sync fixtures below use the production constructor.
+        let lan = Lan::create(
             Arc::new(Store::open(&dir.join(format!("{name}.sqlite3"))).unwrap()),
             || {},
+            false,
         )
         .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();

@@ -520,6 +520,8 @@ impl Store {
         advance(&tx, clock(&tx)?.max(revision.counter))?;
         store::retain(&tx)?;
         tx.commit().map_err(err)?;
+        drop(conn);
+        self.changes.changed();
         Ok(true)
     }
     pub fn delete_shared(&self, id: &str) -> Result<()> {
@@ -541,7 +543,10 @@ impl Store {
         tx.execute("DELETE FROM events WHERE id=?1", [id])
             .map_err(err)?;
         store::collect(&tx)?;
-        tx.commit().map_err(err)
+        tx.commit().map_err(err)?;
+        drop(conn);
+        self.changes.changed();
+        Ok(())
     }
     pub fn lan_get<T: serde::de::DeserializeOwned>(&self, key: &str) -> Result<Option<T>> {
         self.lock()?

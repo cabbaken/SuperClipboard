@@ -3,6 +3,7 @@ mod caret;
 #[cfg(feature = "desktop")]
 mod desktop;
 pub mod lan;
+mod live_sync;
 pub mod models;
 #[cfg(feature = "desktop")]
 mod native;

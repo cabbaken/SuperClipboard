@@ -5,7 +5,7 @@ use std::{
     collections::HashMap,
     fs,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -197,6 +197,7 @@ fn check_format(conn: &Connection) -> Result<()> {
 }
 pub struct Store {
     conn: Mutex<Connection>,
+    pub(crate) changes: Arc<crate::live_sync::Changes>,
     pub device: String,
     pub path: PathBuf,
 }
@@ -225,6 +226,7 @@ impl Store {
         crate::sync::seed(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
+            changes: Arc::default(),
             device,
             path: path.into(),
         })
@@ -356,6 +358,8 @@ impl Store {
         crate::sync::record_local(&tx, &event.id, &self.device, "live")?;
         retain(&tx)?;
         tx.commit().map_err(err)?;
+        drop(conn);
+        self.changes.changed();
         Ok(true)
     }
     pub fn query(&self, query: &Query) -> Result<Page> {
@@ -470,7 +474,10 @@ impl Store {
             if local_only { "withdrawn" } else { "live" },
         )?;
         retain(&tx)?;
-        tx.commit().map_err(err)
+        tx.commit().map_err(err)?;
+        drop(conn);
+        self.changes.changed();
+        Ok(())
     }
     pub fn delete(&self, id: &str) -> Result<()> {
         let mut conn = self.lock()?;
@@ -681,6 +688,10 @@ impl Store {
         crate::sync::seed(&tx)?;
         retain(&tx)?;
         tx.commit().map_err(err)?;
+        drop(conn);
+        if result.added > 0 {
+            self.changes.changed();
+        }
         Ok(result)
     }
 }
