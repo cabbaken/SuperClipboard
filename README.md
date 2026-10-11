@@ -1,16 +1,16 @@
 # SuperClipboard
 
-SuperClipboard is a local clipboard manager built with **Vue 3, TypeScript, Tauri 2, Rust, and SQLite**. This is the Stage 1 prototype from the product design: capture copies as blocks, find them again, and move history between devices through a standalone archive.
+SuperClipboard is a local clipboard manager built with **Vue 3, TypeScript, Tauri 2, Rust, and SQLite**. It captures copies as blocks, keeps portable archives, and synchronizes history between approved computers on a LAN.
 
 The desktop code targets Windows, macOS, and Linux. The build and native runtime have been exercised on Windows in this workspace; macOS and Linux still need platform testing. The browser edition shares the interface and archive format, with the clipboard access allowed by a browser.
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.4-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.4.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.5-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.5.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.4-windows-x64/
-  SuperClipboard-0.1.4.exe
+SuperClipboard-0.1.5-windows-x64/
+  SuperClipboard-0.1.5.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -55,7 +55,7 @@ Both panels support Ctrl/Cmd+K for search and arrow keys to browse results. In t
 
 History stores references to the original locations, including file metadata when available. Displayed file sizes are recorded when copied; folder contents are not measured. Image sizes describe the saved PNG bytes. History does **not** embed file or folder contents. On desktop, **Copy files** publishes those references so a file manager can paste them. It reports missing or changed files rather than silently substituting different content. **Copy paths** remains available for copying their text paths.
 
-An archive imported on another computer can therefore show a file reference whose path is unavailable there. Transferring the underlying file is a future feature.
+Synced or imported remote file references retain their source device and original path. Copying remote references as local files is rejected; Copy paths remains available. Transferring the underlying file is a future feature.
 
 ### Source apps
 
@@ -71,7 +71,7 @@ An exported `.scclip` file contains event metadata, pin/local-only flags, file r
 
 Import validates the archive format, payload hashes, references, and supported limits before merging in a transaction. Re-importing the same event IDs does not create duplicate events. An existing local event wins, including its current pin and local-only state. The receiving device's retention setting applies after import, so old unpinned events may immediately be removed.
 
-The **Local only** flag records intent for future LAN sharing. All history currently remains local, and manual export includes clips carrying this flag. No network synchronization occurs in this version.
+The **Local only** flag excludes a clip from LAN synchronization. Manual export still includes these clips. A previously shared clip sends a withdrawal on the next sync when made local-only; this does not erase backups or content already copied elsewhere.
 
 Current limits:
 
@@ -84,6 +84,16 @@ Current limits:
 | Default retention | 1,000 unpinned clips |
 
 Content that exceeds a capture limit is rejected rather than deliberately truncated. These limits govern accepted data; they are not guarantees about peak memory during image decoding or archive validation.
+
+## LAN connection and sync
+
+Open **Devices & sync** on both desktop computers and enable LAN sharing. On one computer, create a pairing code using its reachable LAN address. Paste it on the other computer, approve its request on the source, then choose **Finish pairing**. Choose **Sync now** on either computer for a two-way exchange. **Sync with paired devices on startup** runs once at launch; later copies need another sync.
+
+Connections are encrypted and tied to approved device keys. Nearby discovery does not grant trust. Use address entry when discovery is blocked, and update a paired device's address after its IP changes. Default ports are TCP `45877` and UDP `45878`; allow the app through the firewall on the private network. Sharing is disabled by default.
+
+Text, HTML/RTF, PNG images and file references sync with their original event IDs and provenance. The current OS clipboard stays unchanged. Pin changes reconcile deterministically. Normal deletion, Clear Unpinned and retention stay local; **Delete on paired devices** retains a permanent deletion record for offline peers. Already received private copies stay protected.
+
+File/folder bytes, continuous sync and browser companion connections are not implemented. See [LAN behavior, protocol and validation](docs/LAN-sync-protocol.md) for details and limits.
 
 ## Development environment
 
@@ -144,14 +154,14 @@ Build the release executable:
 .\scripts\dev.ps1 -Build
 ```
 
-This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.4`, the executable is `build/target/release/SuperClipboard-0.1.4.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
+This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.5`, the executable is `build/target/release/SuperClipboard-0.1.5.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.4` packages are preserved, so the next-release example uses `0.1.5`:
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.5` packages are preserved, so the next-release example uses `0.1.6`:
 
 ```powershell
-pnpm version:set 0.1.5
+pnpm version:set 0.1.6
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -161,10 +171,10 @@ pnpm version:set 0.1.5
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.5.exe
-build/releases/SuperClipboard-0.1.5-windows-x64/
-build/releases/SuperClipboard-0.1.5-windows-x64.zip
-build/releases/SuperClipboard-0.1.5-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.6.exe
+build/releases/SuperClipboard-0.1.6-windows-x64/
+build/releases/SuperClipboard-0.1.6-windows-x64.zip
+build/releases/SuperClipboard-0.1.6-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -271,6 +281,10 @@ The packaged **0.1.3** executable previously passed an isolated native fixture w
 
 Earlier Windows builds passed the native smoke fixture for Tauri IPC, Rust SQLite operations, Unicode/source search, pinning, pause, browser/native archive interoperability, and portable data placement. These checks do not establish native clipboard fidelity for every source application; interactive copy/paste checks remain necessary.
 
+October 11 LAN validation passed **21 TypeScript tests and 25 Rust tests**. A full **38-case browser run** passed, followed by all **five LAN browser regressions**, covering 39 distinct cases including the new LAN-error recovery case. Rust tests use actual encrypted TCP between isolated stores; browser tests mock native IPC. Light/dark LAN screens were visually inspected. Physical LAN/firewall/VPN behavior and macOS/Linux runtime remain unverified.
+
+The **0.1.5 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and a matching SHA-256 checksum. All 12 pre-existing release program/archive files retained their hashes. The running 0.1.4 app/history was preserved, so the packaged native IPC/clipboard fixture was not rerun.
+
 ## Browser behavior
 
 The browser edition uses SQL.js for the SQLite format and persists database snapshots in IndexedDB. Writes are serialized with Web Locks; BroadcastChannel refreshes other open tabs. A current browser with these capabilities is required.
@@ -284,16 +298,17 @@ Browser clipboard reads need an explicit user action and a secure context, such 
 | `src/App.vue`, `src/style.css` | panel, blocks, preview, preferences, keyboard interaction |
 | `src/domain/` | shared types, SQLite schema, browser history logic |
 | `src/adapters/` | browser and Tauri storage/clipboard interfaces |
+| `src-tauri/src/lan.rs`, `src-tauri/src/sync.rs`, `src/components/LanDevices.vue` | paired encrypted LAN transport, reconciliation and Devices UI |
 | `src-tauri/src/store.rs` | native SQLite, retention, validation, import/export |
 | `src-tauri/src/native.rs` | clipboard notifications, capture, native publishing |
 | `src-tauri/src/desktop.rs` | Tauri commands, tray, shortcut, data location |
 | `tests/`, `src-tauri/tests/` | browser and storage verification |
 | `scripts/` | environment setup, development, native smoke fixture |
 
-The existing product and research documents remain the design references. This implementation adds source files without changing those documents.
+The original product and research documents remain design references. The current LAN implementation is documented separately in `docs/LAN-sync-protocol.md`.
 
 ## Next stages
 
-The current version has no network service. The proposed LAN design—paired devices, manual/startup history synchronization, shared text/images, and LocalSend-style on-demand file/folder transfer—still needs protocol, authorization, conflict, and transfer implementation.
+Paired manual/startup history sync is implemented. On-demand file/folder Download and Copy still needs source checking, safe manifests, streamed file bytes, integrity checks, progress/cancellation and cache policy. Protocol 1 is a custom SuperClipboard protocol; it does not interoperate with LocalSend.
 
-Other unfinished areas include native iOS/iPadOS integration, Wayland support, stronger source attribution outside Windows, encryption, automatic paste into a target application, signed installers, and measured performance targets. The mobile web interface is a browser view, not a native background clipboard manager.
+Other unfinished areas include native iOS/iPadOS integration, Wayland support, stronger source attribution outside Windows, encryption at rest, automatic paste into a target application, signed installers, and measured performance targets. The mobile web interface is a browser view, not a native background clipboard manager.

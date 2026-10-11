@@ -1,0 +1,62 @@
+# LAN connection and history sync
+
+Implemented on October 11, 2026 for SuperClipboard 0.1.5. This covers connection and history synchronization. On-demand file/folder transfer remains separate work from section 11 of the product design.
+
+## Connect two computers
+
+1. Run a protocol-1 build of SuperClipboard on both computers. Open **Devices & sync** in each main panel.
+2. Enable LAN sharing, choose a device name, and save. The default TCP port is `45877`; UDP discovery uses `45878`. Allow the app through the firewall on the private network.
+3. On Computer A, check **This computer's address** and choose **Create pairing code**. Use its reachable LAN IPv4 address; automatic address suggestions can select a VPN interface.
+4. Paste the code on Computer B and choose **Connect with code**. An optional address override handles another interface or route.
+5. Approve B's request on A. On B, choose **Finish pairing**. Both sides now retain the other's device ID and public key.
+6. Choose **Sync now** on either computer. The exchange sends missing history in both directions. **Sync with paired devices on startup** runs once when the app starts; it does not continuously propagate new copies.
+
+**Find nearby computers** is a convenience. Discovery results do not authorize a device; pairing still requires a code and approval. If discovery is blocked or its UDP port is occupied, pairing by code/address still works. Update a paired device's address when its IP changes; the stored public key remains the trust boundary. Removing a computer revokes future requests and is checked between encrypted payload chunks. It does not erase clips already received by that computer.
+
+The browser edition explains that native LAN sharing is unavailable. LAN settings and device trust are separate from appearance/capture preferences. A failed listener or LAN initialization leaves the local library usable.
+
+## Content and deletion
+
+| Content or action | Behavior |
+| --- | --- |
+| Text, HTML, RTF, PNG | Event metadata and supported bytes are synchronized; received content is available offline. |
+| Files and folders | Ordered references and recorded metadata are synchronized. File bytes are not sent. |
+| Remote file Copy | Rejected, even if the foreign path happens to exist locally. Copy paths remains available. |
+| Current OS clipboard | Unchanged by synchronization. Received records are not recaptured as new local events. |
+| Pin / unpin | Reconciled by logical revision and actor ID. |
+| Local-only clip | Excluded, including its identifier if it has never been advertised. |
+| Make a previously shared clip local-only | Sends a content-free withdrawal on the next sync. Other peers remove their shared copy; this device retains its private copy. This is not secure erasure of backups or content already copied elsewhere. |
+| Make the clip eligible again | Creates a newer live revision so peers can receive it again. |
+| Delete clip / Clear unpinned / retention | Local removal. Other peers keep their copies; equal revisions do not restore removed content. A later pin revision can restore/protect a clip. |
+| Delete on paired devices | Removes the local event and retains a permanent deletion record. Offline peers receive it on reconnect. Private copies are protected from incoming changes. |
+| Manual archive export | Still includes local-only content. Excludes LAN settings, keys, peers, revisions and deletion records. Archive schema remains 1. |
+
+Remote blocks show the originating paired device and its last-known address. Unpaired archive origins show **Another device**. File paths remain provenance and never become local received file references. Download and Copy, source checking, transfer progress/cancellation, folder manifests and caching are not implemented in this pass.
+
+## Transport and trust
+
+The custom protocol uses [`snow` 0.9.6](https://docs.rs/snow/0.9.6/snow/) with `Noise_XX_25519_ChaChaPoly_BLAKE2s`, and the prologue `SuperClipboard LAN protocol 1`. The [Noise specification](https://noiseprotocol.org/noise.html) describes the authenticated key exchange and encrypted transport. Each store persists its own static key pair; IP addresses and discovery names are not identities.
+
+A pairing code contains the source device ID, public key, endpoint and a random 256-bit invitation secret. The invitation expires after five minutes and is invalidated by approval or rejection. The receiver pins the source key before sending the secret through the encrypted channel; the source approves the receiver's handshake key. Share codes only with the intended computer. Paired connections require the saved device ID/key match. A changed key requires verification and re-pairing.
+
+The TCP listener binds IPv4 interfaces only and accepts private, link-local and loopback addresses. Four connection handlers can run at once. Socket reads/writes time out after 15 seconds; initial connects time out after five seconds. TCP frames use a two-byte ciphertext length. Larger objects use an encrypted eight-byte logical length and encrypted chunks of at most 60,000 plaintext bytes. Device removal, disabled sharing and local-only changes are rechecked between frames.
+
+Local working storage and `.scclip` archives remain unencrypted. Protocol traffic is encrypted. This protocol is not compatible with ordinary LocalSend clients and has not received an independent security audit.
+
+## Reconciliation
+
+Each copy keeps its immutable event ID, origin and representations. SHA-256 payload IDs include the MIME type and original bytes. A peer exchanges event revisions and available payload hashes; only changed/missing records and missing payload bytes are sent. Equal content from two copy events remains two events, but does not require duplicate payload storage or retransmission in a successful exchange.
+
+Mutable state uses a persisted logical counter and actor ID. The local clock advances beyond observed revisions. Concurrent pin changes choose the larger `(counter, actor)` pair; this is deterministic, not a claim about physical time. A shared deletion wins permanently for that event ID. Withdrawals carry no content. Local removal retains knowledge of an already shared revision without advertising absent bytes, preventing repeated downloads after retention.
+
+Received payload lengths, MIME types, hashes, UTF-8, PNG bounds, event metadata and content-kind requirements are validated before each event transaction. Content cannot replace an existing event's immutable metadata under the same ID. An interrupted exchange may leave completed events committed; retry reconciles the remaining events without duplicates. The source/receiver rechecks approval before sending or committing content.
+
+Local sync records, immutable-content checks, device keys and peers use namespaced rows in the existing SQLite `settings` table. Never-shared metadata is collected when its event is removed. Shared revision/deletion records remain indefinitely; tombstone retirement and a metadata reset workflow are not implemented. Archives discard these rows and retain the existing portable schema.
+
+Limits are 100,000 advertised event revisions, 400,000 payload hashes, 32 MiB per JSON object, four representations per event and 32 MiB per representation. Limits can reject a large inventory before the record-count bound. Bytes are chunked on the wire, but each clip's accepted representations are loaded into memory for validation; this is not a constant-memory large-file transfer implementation. No release performance budget is established.
+
+## Validation and remaining work
+
+Rust tests exercise real encrypted TCP pairing and bidirectional sync between isolated stores, restart/startup sync, persisted keys, changed-key rejection, revocation, expired/wrong invitations, port conflicts, large multi-frame text, images and file references. Store tests cover repeated sync, concurrent pin convergence, local-only withdrawal/re-sharing, offline deletion after restart and archive import, retention, immutable content, corruption and payload reuse. Browser regressions cover opt-in settings, pairing approval, address changes, sync/removal, offline errors and local-library availability after a LAN error. Browser IPC mocks are UI evidence, not a second physical computer.
+
+Physical LAN/firewall/VPN testing and macOS/Linux runtime validation remain necessary. Discovery broadcast behavior is network-dependent. There is no continuous sync, file-content transfer, transfer resume, tombstone retirement, companion-browser connection, encryption at rest or LocalSend interoperability.

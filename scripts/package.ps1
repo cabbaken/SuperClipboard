@@ -43,6 +43,11 @@ Search keeps keyboard focus during and after loading, so you can type immediatel
 Both panels show saved PNG sizes and file sizes recorded when copied. Unavailable
 sizes are labeled; totals with unknown file or folder sizes are marked partial.
 Use Open main panel for the full library, Preferences, and archive tools.
+Open Devices & sync on both computers to enable optional LAN sharing. Create a
+pairing code on one computer, connect with it on the other, approve the request,
+then choose Finish pairing. Sync now exchanges history in both directions.
+Text/images are shared; file/folder bytes are not transferred. Local-only clips
+are excluded. Allow the app through the firewall on your private network.
 In Preferences, record a global shortcut or use Type shortcut for combinations
 such as Alt+Space. Save preferences applies it; Cancel keeps the saved shortcut.
 Choose Quit from the tray menu to stop capture and exit.
