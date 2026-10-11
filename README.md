@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.9-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.9.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.10-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.10.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.9-windows-x64/
-  SuperClipboard-0.1.9.exe
+SuperClipboard-0.1.10-windows-x64/
+  SuperClipboard-0.1.10.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -50,6 +50,8 @@ Closing either desktop window hides it. Choose **Quit** from the tray menu to st
 Both panels support Ctrl/Cmd+K for search and arrow keys to browse results. In the side panel, Down after the last loaded clip selects **Load more clips**; Enter loads the next page, selects its first clip, and keeps the panel open. Activating Load more returns keyboard focus to search immediately and keeps it there after loading, so you can type a new query without clicking the search box. The main panel also supports Ctrl/Cmd+N for a new clip and Ctrl/Cmd+, for preferences.
 
 “Read clipboard” requests a capture explicitly. At startup, the desktop app can capture existing clipboard content, but the original copy time is unknown; that block is marked as a startup observation and ordered by the time it was observed.
+
+Copying a history block keeps its original event and source metadata. Version 0.1.10 also filters matching clipboard rewrites from GameViewer and recognized RustDesk/TeamViewer owners for two seconds after a history Copy. Ordinary copies remain separate events. GameViewer's clipboard sharing can still create events on both computers when you copy in another app; disable that sharing or exclude GameViewer from capture if you do not want those events. See [history Copy and clipboard forwarding](docs/LAN-sync-protocol.md#history-copy-and-clipboard-forwarding) for the filter's limits.
 
 ### Files and folders
 
@@ -162,14 +164,14 @@ Build the release executable:
 .\scripts\dev.ps1 -Build
 ```
 
-This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.9`, the executable is `build/target/release/SuperClipboard-0.1.9.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
+This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.10`, the executable is `build/target/release/SuperClipboard-0.1.10.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.9` packages are preserved, so the next-release example uses `0.1.10`:
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.10` packages are preserved, so the next-release example uses `0.1.11`:
 
 ```powershell
-pnpm version:set 0.1.10
+pnpm version:set 0.1.11
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -179,10 +181,10 @@ pnpm version:set 0.1.10
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.10.exe
-build/releases/SuperClipboard-0.1.10-windows-x64/
-build/releases/SuperClipboard-0.1.10-windows-x64.zip
-build/releases/SuperClipboard-0.1.10-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.11.exe
+build/releases/SuperClipboard-0.1.11-windows-x64/
+build/releases/SuperClipboard-0.1.11-windows-x64.zip
+build/releases/SuperClipboard-0.1.11-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -306,6 +308,10 @@ The **0.1.8 Windows release build and package checks passed**: matching executab
 The **0.1.9 automatic sync** passed 47 Rust tests, 21 TypeScript tests and all 49 browser cases on October 12. New encrypted TCP fixtures use three isolated stores to check burst copies, mixed image/file references, relaying, idle quiescence, pin/local-only changes, shared deletion, offline retry, a stalled handshake, corrected peer addresses, LAN disable/re-enable, archive import and private-item exclusion. These tests do not require manual sync and do not touch the user's clipboard. Browser device IPC remains mocked; physical LAN/Tailscale latency and native clipboard acceptance remain unverified.
 
 The **0.1.9 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `04a84e578df6356d29ee971b35b0c5e5067dde949ce44a8481c9572c5cc5218c`. All 36 earlier release program/archive/checksum files retained their hashes. Running apps, history and the OS clipboard were preserved.
+
+The **0.1.10 history-Copy echo fix** passed 53 Rust tests, 21 TypeScript tests and all 49 browser cases on October 12. Pure regressions simulate synced-block Copy, markerless GameViewer text/image rewrites, equivalent PNG pixels, repeated echoes, expiry, ordinary identical copies, changed content, stale/foreign markers and explicit Read clipboard. Publication preparation covers plain text, original paths, images and mixed cached-file representations. Actual GameViewer/native clipboard behavior was not exercised; the running app, history and OS clipboard were preserved.
+
+The **0.1.10 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `1d2e16fd45845f71cb0e2f10a037ccf4ad17cbfacc4b495380987574573ce643`. All 42 previous release program/archive/checksum files retained their hashes.
 
 ## Browser behavior
 

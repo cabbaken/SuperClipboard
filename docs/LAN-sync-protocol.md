@@ -1,6 +1,6 @@
 # LAN connection and history sync
 
-Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport; 0.1.7 adds Tailscale IPv4 address support. Version 0.1.8 puts device settings and pairing instructions on a dedicated page inside the main panel. Version 0.1.9 adds automatic history sync after committed changes. This document describes history synchronization; file bytes remain separate from the history exchange.
+Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport; 0.1.7 adds Tailscale IPv4 address support. Version 0.1.8 puts device settings and pairing instructions on a dedicated page inside the main panel. Version 0.1.9 adds automatic history sync after committed changes. Version 0.1.10 filters immediate matching clipboard-forwarder echoes after history Copy. This document describes history synchronization; file bytes remain separate from the history exchange.
 
 ## Connect two computers
 
@@ -54,6 +54,14 @@ The current listener supports IPv4. Enter numeric addresses, not MagicDNS hostna
 
 Remote blocks show the originating paired device and its last-known address. Unpaired archive origins show **Another device**. Original file paths remain provenance; Copy publishes completed local cache paths. See [file-transfer behavior and limits](LAN-file-transfer.md) for source checks, progress/cancellation, manifests and offline cache reuse.
 
+### History Copy and clipboard forwarding
+
+Copying a received block publishes it to this computer's clipboard without creating another history event or changing the original source metadata. Publication markers identify this computer, the selected block and the actual published representations, including plain-text, original-path and cached-file variants. Automatic capture checks a retained marker against content; a stale or foreign marker cannot hide different content. Explicit **Read clipboard** bypasses this filter.
+
+A remote-control app can rewrite the clipboard, strip custom markers and become its owner. In 0.1.10, a two-second filter after a successful history Copy recognizes GameViewer, RustDesk and TeamViewer clipboard-owner names. Every representation in a markerless rewrite must match the recent Copy; dropped HTML/RTF is allowed. Images compare dimensions and RGBA pixels rather than PNG encoding. File references compare ordered local paths. The deadline is not extended by repeated echoes; a captured unrelated item clears the filter.
+
+This is a bounded echo filter, not history-wide content deduplication. A fresh identical copy owned by the same forwarder inside the two-second window is indistinguishable from an echo and can also be skipped. Markerless rewrites with unknown owners, expired echoes and changed content remain separate captures. Owner recognition currently depends on Windows source attribution; macOS/Linux report Unknown. Initial copies made while GameViewer shares both OS clipboards can still create two independent events. Disable its clipboard sharing or exclude its source app if those captures are unwanted.
+
 ## Transport and trust
 
 The custom protocol uses [`snow` 0.9.6](https://docs.rs/snow/0.9.6/snow/) with `Noise_XX_25519_ChaChaPoly_BLAKE2s`, and the prologue `SuperClipboard LAN protocol 1`. The [Noise specification](https://noiseprotocol.org/noise.html) describes the authenticated key exchange and encrypted transport. Each store persists its own static key pair; IP addresses and discovery names are not identities.
@@ -85,5 +93,7 @@ The 0.1.7 address regression reproduced the old Tailscale rejection and now chec
 The 0.1.8 UI cleanup passed all 49 browser cases, 21 TypeScript and 42 Rust tests on October 12. Device regressions cover the main-panel page, grouped port/startup settings, invitation-port updates, keyboard pairing tabs, live approval requests, preserved forms/history filters, disabled sync while sharing is off and narrow-page scrolling. Light/default and dark/minimum layouts were inspected; device IPC remains mocked in the browser fixtures.
 
 The 0.1.9 automatic sync passed all 47 Rust, 21 TypeScript and 49 browser cases on October 12. New real encrypted TCP fixtures exercise three production-configured LAN instances: burst copies, mixed PNG/file references without transferring file bytes, relaying, pin/private/shared-deletion propagation and idle quiescence. Additional fixtures cover offline retries, a stalled handshake without blocking reachable peers, address correction without stale-error overwrite, disabled/re-enabled sharing, imports, never-shared private clips and peer removal. Scheduler tests cover pending changes, bounded concurrency, backoff and stale completions. The Windows release build and program-only package checks passed; these tests leave the user's history and clipboard intact.
+
+The 0.1.10 history-Copy echo fix passed 53 Rust, 21 TypeScript and 49 browser cases on October 12, followed by the Windows release build and package checks. New pure helpers test local publication identity, original synced-event retention, markerless GameViewer text/image echoes, pixel-equivalent PNG encodings, the two-second boundary, normal identical copies, changed content, stale/foreign markers and explicit Read clipboard. These fixtures do not access the OS clipboard or establish actual GameViewer interoperability. LAN protocol and archive schema remain unchanged.
 
 Physical LAN/firewall/VPN testing and macOS/Linux runtime validation remain necessary. Discovery broadcast behavior is network-dependent. File-content transfer is implemented in 0.1.6. Transfer resume, tombstone retirement, companion-browser connections, encryption at rest and LocalSend interoperability remain unimplemented.
