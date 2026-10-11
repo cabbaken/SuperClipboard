@@ -8,6 +8,8 @@ pub mod models;
 mod native;
 #[cfg(any(feature = "desktop", test))]
 mod panel_layout;
+#[cfg(any(feature = "desktop", all(test, windows)))]
+mod publication;
 pub mod store;
 pub mod sync;
 pub mod transfer;

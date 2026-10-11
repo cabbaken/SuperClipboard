@@ -1,5 +1,6 @@
 use crate::{
     models::{Capture, FileRef},
+    publication::{formats_for_retry, publication_formats, MARKER},
     store::{Result, Store, MAX_ITEM_BYTES},
 };
 use clipboard_rs::{
@@ -18,7 +19,6 @@ use std::{
 };
 use tauri::{AppHandle, Emitter};
 
-const MARKER: &str = "app.superclipboard.publication";
 enum Request {
     Capture {
         provenance: String,
@@ -417,9 +417,24 @@ fn publish(
         MARKER.into(),
         format!("{}\n{}", store.device, id).into_bytes(),
     ));
+    let formats = publication_formats(formats)?;
+    let expected_files = formats.iter().find_map(|content| match content {
+        ClipboardContent::Files(files) => Some(files),
+        _ => None,
+    });
     for attempt in 0..3 {
         match ctx.set(formats_for_retry(&formats)?) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                if let Some(expected) = expected_files {
+                    let actual = ctx.get_files().map_err(|e| {
+                        format!("Clipboard file references could not be verified: {e}")
+                    })?;
+                    if &actual != expected {
+                        return Err("Clipboard file references were not published completely. Try Copy again.".into());
+                    }
+                }
+                return Ok(());
+            }
             Err(error) => {
                 if attempt == 2 {
                     return Err(format!("Clipboard write failed: {error}"));
@@ -429,28 +444,6 @@ fn publish(
         }
     }
     Ok(())
-}
-fn formats_for_retry(formats: &[ClipboardContent]) -> Result<Vec<ClipboardContent>> {
-    formats
-        .iter()
-        .map(|content| {
-            Ok(match content {
-                ClipboardContent::Text(value) => ClipboardContent::Text(value.clone()),
-                ClipboardContent::Html(value) => ClipboardContent::Html(value.clone()),
-                ClipboardContent::Rtf(value) => ClipboardContent::Rtf(value.clone()),
-                ClipboardContent::Files(value) => ClipboardContent::Files(value.clone()),
-                ClipboardContent::Other(format, value) => {
-                    ClipboardContent::Other(format.clone(), value.clone())
-                }
-                ClipboardContent::Image(value) => ClipboardContent::Image(
-                    RustImageData::from_bytes(
-                        value.to_png().map_err(|e| e.to_string())?.get_bytes(),
-                    )
-                    .map_err(|e| e.to_string())?,
-                ),
-            })
-        })
-        .collect()
 }
 fn sensitive(ctx: &ClipboardContext) -> bool {
     ctx.get_buffer("ExcludeClipboardContentFromMonitorProcessing")
