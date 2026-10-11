@@ -84,7 +84,7 @@ pnpm version:check
 
 Unix storage tests: `bash scripts/dev.sh --test`; set `PLAYWRIGHT_BROWSERS_PATH="$PWD/env/playwright"` before browser installation/tests. Direct Rust core command, after setting the project-local Cargo/Rustup/toolchain environment: `cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --test store --test sync`.
 
-The original context update counted **17 TypeScript tests** (9 history, 3 export, 5 shortcut), **14 Rust tests** (7 store, 7 placement), and **27 Playwright cases** (5 app, 7 side panel, 7 UX, 8 shortcut). The image/file-size and keyboard-pagination changes add 4 TypeScript tests and 5 Playwright cases; all 21 TypeScript, 14 Rust, and 32 Playwright cases passed for 0.1.3. The 0.1.4 search-focus fix adds 2 browser regressions; all **34 Playwright cases** passed. Core suite counts are unchanged; their last run was for 0.1.3. Playwright uses the production interface on port 1421, resets traces/results under `build/test-results`, and may reuse a local server; keep the served build current. Native IPC mocks test UI command behavior, not actual OS clipboard fidelity.
+The original context update counted **17 TypeScript tests** (9 history, 3 export, 5 shortcut), **14 Rust tests** (7 store, 7 placement), and **27 Playwright cases** (5 app, 7 side panel, 7 UX, 8 shortcut). The image/file-size and keyboard-pagination changes add 4 TypeScript tests and 5 Playwright cases; all 21 TypeScript, 14 Rust, and 32 Playwright cases passed for 0.1.3. The 0.1.4 search-focus fix adds 2 browser regressions; all **34 Playwright cases** passed. For 0.1.4, core suite counts were unchanged and the last core run was for 0.1.3; later LAN/transfer/echo validation is recorded below. Playwright uses the production interface on port 1421, resets traces/results under `build/test-results`, and may reuse a local server; keep the served build current. Native IPC mocks test UI command behavior, not actual OS clipboard fidelity.
 
 Recorded results, preserving chronology:
 
@@ -148,6 +148,7 @@ October 12 history-Copy echo release: production frontend and Windows GNU releas
 
 - Current source/release metadata is v0.1.10, with the history-Copy forwarder echo filter, automatic history sync, a compact main preview/source list and a Devices & sync page inside the main panel. It retains image/file-size labels and side-panel Down/Enter pagination while keeping search focused during and after Load more. Build caches/output/releases live under `build/`, and README documents how to build. Implementation, build, documentation, release metadata, and fixes are committed separately.
 - Windows builds/runtime and specific shortcut behavior have recorded validation. macOS/Linux execution, the full source-app clipboard matrix, and performance budgets remain unverified. The all-desktop Stage 1 acceptance gate is therefore not established.
+- The 0.1.10 GameViewer echo filter passes pure regressions; live two-computer remote-control validation remains pending.
 - No active source/build blocker is recorded. GNU resource-manifest warning remains nonfatal. Platform validation needs additional environments.
 - Protocol-1 LAN pairing, encrypted connections, discovery/address fallback, automatic two-way history sync with manual/startup catch-up, local-only exclusion, pin revisions and permanent shared-deletion records are implemented. Version 0.1.6 adds one reusable on-demand file/folder transfer service behind main-panel Download and automatic cached Copy in both panels. Verified caches work offline, including after restart or a LAN initialization failure. Original foreign paths remain provenance; completed local references reach the clipboard. Next milestone is physical multi-device and native file-paste validation. Native mobile, automatic paste, encryption at rest and signed installers remain unfinished.
 
@@ -203,6 +204,17 @@ Transfers use bounded streaming buffers and SHA-256 checks, with in-memory manif
 - **Remaining:** Real tailnet/firewall/access-rule and cross-device runtime acceptance. IPv6 listeners and hostname resolution remain unimplemented.
 - **Blocked by:** None
 
+### Sync failed while Tailscale was offline
+
+- **Status:** resolved
+- **Observed:** With both computers running 0.1.9 over Tailscale, one reported "Sync failed: failed to fill whole buffer" and the other "Sync failed: Source offline or blocked by firewall: connection timed out".
+- **Investigation:** The user subsequently identified Tailscale being offline. These error strings alone did not establish a protocol or firewall defect.
+- **Root cause:** Offline Tailscale connectivity, confirmed by the user.
+- **Resolution:** The report was identified as an environment issue; no source-code or firewall-setting change was made for it.
+- **Result:** User-confirmed cause; successful physical tailnet exchange was not independently verified by the agent.
+- **Remaining:** For similar failures, check Tailscale connectivity and saved peer IP/port before changing protocol or firewall code. Broader physical-network validation remains pending.
+- **Blocked by:** None
+
 ### Windows GNU linking and release resources
 
 - **Status:** monitoring
@@ -242,7 +254,7 @@ Transfers use bounded streaming buffers and SHA-256 checks, with in-memory manif
 - **Observed:** A clipboard change between privacy-marker reads and sequence sampling could save newly excluded content.
 - **Investigation:** Privacy/source reads were outside the Windows sequence window.
 - **Root cause:** Sequence was sampled after sensitive-content checks.
-- **Resolution:** Sample before marker/source/payload reads; reject an inconsistent end sequence. Windows self-publication suppression uses sequence IDs; other platforms use a bounded recent-write marker check rather than permanent content suppression.
+- **Resolution:** Sample before marker/source/payload reads; reject an inconsistent end sequence. Original self-publication suppression used Windows sequence IDs and a bounded recent-write marker check on other platforms. Version 0.1.10 adds content-validated publication markers and the forwarder echo guard described above.
 - **Result:** Fix compiled in the Windows release; paused fixture validated capture refusal. A deterministic native race stress test was not recorded.
 - **Remaining:** Cross-platform coherent-snapshot/marker fidelity testing.
 - **Blocked by:** None
@@ -369,6 +381,14 @@ Transfers use bounded streaming buffers and SHA-256 checks, with in-memory manif
 - **Blocked by:** None
 
 ## Pending and External Dependencies
+
+### GameViewer clipboard runtime validation
+
+- **Status:** waiting
+- **Waiting for:** A two-computer GameViewer session using the 0.1.10 build, with actual text/image history Copy and source-owner observations.
+- **Owner:** Unknown
+- **Why it matters:** Pure helpers establish the filter's decisions, but not the forwarder's actual clipboard formats, ownership or timing.
+- **Next action:** Verify repeated history Copy, normal independent copies and the two-second boundary; record the runtime outcome in the existing history-Copy problem before changing its monitoring status.
 
 ### Additional desktop runtime environments
 
