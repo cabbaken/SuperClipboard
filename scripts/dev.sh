@@ -12,6 +12,6 @@ export PATH="$CARGO_HOME/bin:$PATH"
 case "${1:-}" in
   --web) pnpm dev ;;
   --build) pnpm desktop:build ;;
-  --test) pnpm test; cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --test store ;;
+  --test) pnpm test; cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --test store --test sync ;;
   *) pnpm desktop:dev ;;
 esac

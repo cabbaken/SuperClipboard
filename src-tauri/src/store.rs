@@ -10,12 +10,12 @@ use std::{
 };
 
 const SCHEMA: &str = include_str!("../../src/domain/schema.sql");
-const COLUMNS: &str = "id,origin_device,captured_at,observed_at,provenance,source_id,source_name,attribution,kind,preview,search_text,text_hash,image_hash,html_hash,rtf_hash,files_json,pinned,local_only,updated_at";
+pub(crate) const COLUMNS: &str = "id,origin_device,captured_at,observed_at,provenance,source_id,source_name,attribution,kind,preview,search_text,text_hash,image_hash,html_hash,rtf_hash,files_json,pinned,local_only,updated_at";
 const INSERT: &str = "INSERT INTO events(id,origin_device,captured_at,observed_at,provenance,source_id,source_name,attribution,kind,preview,search_text,text_hash,image_hash,html_hash,rtf_hash,files_json,pinned,local_only,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19)";
 pub const MAX_ITEM_BYTES: usize = 32 * 1024 * 1024;
 const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
 pub type Result<T> = std::result::Result<T, String>;
-fn err(error: impl std::fmt::Display) -> String {
+pub(crate) fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 pub fn now() -> i64 {
@@ -34,7 +34,7 @@ pub fn digest(mime: &str, bytes: &[u8]) -> String {
 fn preview(text: &str) -> String {
     text.chars().take(480).collect()
 }
-fn from_row(row: &Row<'_>) -> rusqlite::Result<Block> {
+pub(crate) fn from_row(row: &Row<'_>) -> rusqlite::Result<Block> {
     let files: String = row.get(15)?;
     let files = serde_json::from_str(&files).map_err(|e| {
         rusqlite::Error::FromSqlConversionFailure(15, rusqlite::types::Type::Text, Box::new(e))
@@ -66,7 +66,7 @@ fn from_display_row(row: &Row<'_>) -> rusqlite::Result<Block> {
     block.image_size = row.get(19)?;
     Ok(block)
 }
-fn insert_event(conn: &Connection, block: &Block, search: &str) -> Result<()> {
+pub(crate) fn insert_event(conn: &Connection, block: &Block, search: &str) -> Result<()> {
     conn.execute(
         INSERT,
         params![
@@ -94,7 +94,7 @@ fn insert_event(conn: &Connection, block: &Block, search: &str) -> Result<()> {
     .map_err(err)?;
     Ok(())
 }
-fn search_text(text: &str, files: &[FileRef]) -> String {
+pub(crate) fn search_text(text: &str, files: &[FileRef]) -> String {
     format!(
         "{}\n{}",
         text,
@@ -106,7 +106,8 @@ fn search_text(text: &str, files: &[FileRef]) -> String {
     )
     .to_lowercase()
 }
-fn collect(conn: &Connection) -> Result<()> {
+pub(crate) fn collect(conn: &Connection) -> Result<()> {
+    crate::sync::prune_unshared(conn)?;
     conn.execute("DELETE FROM payloads WHERE hash NOT IN (SELECT text_hash FROM events WHERE text_hash IS NOT NULL UNION SELECT image_hash FROM events WHERE image_hash IS NOT NULL UNION SELECT html_hash FROM events WHERE html_hash IS NOT NULL UNION SELECT rtf_hash FROM events WHERE rtf_hash IS NOT NULL)", []).map_err(err)?;
     Ok(())
 }
@@ -122,14 +123,14 @@ fn settings(conn: &Connection) -> Result<Settings> {
         Err(error) => Err(err(error)),
     }
 }
-fn retain(conn: &Connection) -> Result<()> {
+pub(crate) fn retain(conn: &Connection) -> Result<()> {
     let retention = settings(conn)?.retention;
     if retention > 0 {
         conn.execute("DELETE FROM events WHERE pinned=0 AND id IN (SELECT id FROM events WHERE pinned=0 ORDER BY COALESCE(captured_at,observed_at) DESC,id DESC LIMIT -1 OFFSET ?1)", [retention]).map_err(err)?;
     }
     collect(conn)
 }
-fn validate_files(files: &[FileRef]) -> Result<()> {
+pub(crate) fn validate_files(files: &[FileRef]) -> Result<()> {
     if files.len() > 10000
         || files.iter().any(|file| {
             file.path.len() > 131072 || file.name.len() > 16384 || file.path.contains('\0')
@@ -221,13 +222,14 @@ impl Store {
             .unwrap_or_else(|_| uuid::Uuid::new_v4().to_string());
         conn.execute("INSERT OR IGNORE INTO meta VALUES ('device',?1)", [&device])
             .map_err(err)?;
+        crate::sync::seed(&conn)?;
         Ok(Self {
             conn: Mutex::new(conn),
             device,
             path: path.into(),
         })
     }
-    fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
+    pub(crate) fn lock(&self) -> Result<MutexGuard<'_, Connection>> {
         self.conn
             .lock()
             .map_err(|_| "History database lock is unavailable.".into())
@@ -351,6 +353,7 @@ impl Store {
             }
         }
         insert_event(&tx, &event, &search_text(&text, &event.files))?;
+        crate::sync::record_local(&tx, &event.id, &self.device, "live")?;
         retain(&tx)?;
         tx.commit().map_err(err)?;
         Ok(true)
@@ -451,11 +454,21 @@ impl Store {
     pub fn update(&self, id: &str, pinned: bool, local_only: bool) -> Result<()> {
         let mut conn = self.lock()?;
         let tx = conn.transaction().map_err(err)?;
+        tx.query_row("SELECT local_only FROM events WHERE id=?1", [id], |r| {
+            r.get::<_, bool>(0)
+        })
+        .map_err(err)?;
         tx.execute(
             "UPDATE events SET pinned=?1,local_only=?2,updated_at=?3 WHERE id=?4",
             params![pinned, local_only, now(), id],
         )
         .map_err(err)?;
+        crate::sync::record_local(
+            &tx,
+            id,
+            &self.device,
+            if local_only { "withdrawn" } else { "live" },
+        )?;
         retain(&tx)?;
         tx.commit().map_err(err)
     }
@@ -639,6 +652,10 @@ impl Store {
             .map_err(err)?;
         }
         for event in &events {
+            if crate::sync::is_deleted(&tx, &event.id)? {
+                result.existing += 1;
+                continue;
+            }
             let exists: bool = tx
                 .query_row(
                     "SELECT EXISTS(SELECT 1 FROM events WHERE id=?1)",
@@ -661,12 +678,13 @@ impl Store {
             insert_event(&tx, event, &search_text(text, &event.files))?;
             result.added += 1;
         }
+        crate::sync::seed(&tx)?;
         retain(&tx)?;
         tx.commit().map_err(err)?;
         Ok(result)
     }
 }
-fn validate_image(bytes: &[u8]) -> Result<()> {
+pub(crate) fn validate_image(bytes: &[u8]) -> Result<()> {
     let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .map_err(err)?;

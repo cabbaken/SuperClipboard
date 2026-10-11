@@ -18,7 +18,7 @@ Set-Location -LiteralPath $projectRoot
 if ($Test) {
   pnpm test
   if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-  cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --test store
+  cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --lib --test store --test sync
 }
 elseif ($Web -and $Build) { pnpm build }
 elseif ($Web) { pnpm dev }
