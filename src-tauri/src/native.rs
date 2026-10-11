@@ -330,6 +330,9 @@ fn publish(ctx: &ClipboardContext, store: &Store, id: &str, plain: bool, path: b
         ));
     } else {
         if !block.files.is_empty() {
+            if block.origin_device != store.device {
+                return Err("These files belong to another device. History sync transfers references only; use Copy paths to view the original locations.".into());
+            }
             for file in &block.files {
                 let metadata = std::fs::metadata(&file.path).map_err(|_| {
                     format!("{} is missing or unavailable on this computer.", file.name)

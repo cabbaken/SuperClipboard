@@ -1,5 +1,6 @@
 use crate::{
     caret::editing_caret,
+    lan::{Config as LanConfig, Discovered, Lan, PairResult, Status as LanStatus, SyncResult},
     models::*,
     native::Native,
     panel_layout::{side_layout, SideAnchor},
@@ -20,6 +21,68 @@ pub struct Backend {
     store: Arc<Store>,
     native: Arc<Native>,
     shortcut_error: Mutex<Option<String>>,
+    lan: Result<Arc<Lan>>,
+}
+#[tauri::command]
+async fn lan_status(state: State<'_, Backend>) -> Result<LanStatus> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.status()).await
+}
+#[tauri::command]
+async fn lan_configure(state: State<'_, Backend>, config: LanConfig) -> Result<()> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.configure(config)).await
+}
+#[tauri::command]
+async fn lan_discover(state: State<'_, Backend>) -> Result<Vec<Discovered>> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.discover()).await
+}
+#[tauri::command]
+async fn lan_invite(state: State<'_, Backend>, address: String) -> Result<String> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.invite(&address)).await
+}
+#[tauri::command]
+async fn lan_pair(state: State<'_, Backend>, code: String, address: String) -> Result<PairResult> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.pair(&code, &address)).await
+}
+#[tauri::command]
+async fn lan_approve(state: State<'_, Backend>, id: String, key: String) -> Result<()> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.approve(&id, &key)).await
+}
+#[tauri::command]
+async fn lan_reject(state: State<'_, Backend>, id: String) -> Result<()> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.reject(&id)).await
+}
+#[tauri::command]
+async fn lan_forget(state: State<'_, Backend>, id: String) -> Result<()> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.forget(&id)).await
+}
+#[tauri::command]
+async fn lan_address(state: State<'_, Backend>, id: String, address: String) -> Result<()> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.set_address(&id, &address)).await
+}
+#[tauri::command]
+async fn lan_sync(state: State<'_, Backend>, id: String) -> Result<SyncResult> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.sync_peer(&id)).await
+}
+#[tauri::command]
+async fn delete_shared_block(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    id: String,
+) -> Result<()> {
+    let store = state.store.clone();
+    blocking(move || store.delete_shared(&id)).await?;
+    changed(&app);
+    Ok(())
 }
 fn changed(app: &tauri::AppHandle) {
     let _ = app.emit("history-changed", ());
@@ -272,6 +335,16 @@ pub fn run() {
             );
             let shortcut = store.settings().map_err(std::io::Error::other)?.shortcut;
             let native = Arc::new(Native::start(app.handle().clone(), store.clone()));
+            let handle = app.handle().clone();
+            let lan = Lan::new(store.clone(), move || {
+                let _ = handle.emit("lan-changed", ());
+                changed(&handle);
+            });
+            if let Ok(lan) = &lan {
+                if let Err(error) = lan.start() {
+                    lan.report_error(error);
+                }
+            }
             let shortcut_error = app
                 .global_shortcut()
                 .register(shortcut.as_str())
@@ -280,6 +353,7 @@ pub fn run() {
             app.manage(Backend {
                 store,
                 native,
+                lan,
                 shortcut_error: Mutex::new(shortcut_error),
             });
             let open = MenuItem::with_id(app, "open", "Open main panel", true, None::<&str>)?;
@@ -351,7 +425,18 @@ pub fn run() {
             capture_now,
             capture_status,
             open_main_panel,
-            open_side_panel
+            open_side_panel,
+            lan_status,
+            lan_configure,
+            lan_discover,
+            lan_invite,
+            lan_pair,
+            lan_approve,
+            lan_reject,
+            lan_forget,
+            lan_address,
+            lan_sync,
+            delete_shared_block
         ])
         .run(context)
         .expect("SuperClipboard failed to start");
