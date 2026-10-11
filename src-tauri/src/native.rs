@@ -1,6 +1,7 @@
 use crate::{
+    capture_guard::{self, PublishedCopy, RecentCopy},
     models::{Capture, FileRef},
-    publication::{formats_for_retry, publication_formats, MARKER},
+    publication::{formats_for_retry, mark_publication, publication_formats, MARKER},
     store::{Result, Store, MAX_ITEM_BYTES},
 };
 use clipboard_rs::{
@@ -55,7 +56,7 @@ impl Native {
                 }
             };
             let mut last_sequence = None;
-            let mut last_write: Option<Instant> = None;
+            let mut recent_copy = None;
             for request in receiver {
                 match request {
                     Request::Capture { provenance, reply } => {
@@ -66,9 +67,7 @@ impl Native {
                             &worker_app,
                             &provenance,
                             explicit,
-                            last_write
-                                .take()
-                                .is_some_and(|time| time.elapsed() < Duration::from_secs(2)),
+                            &mut recent_copy,
                             &mut last_sequence,
                         );
                         match &result {
@@ -90,11 +89,14 @@ impl Native {
                         files,
                         reply,
                     } => {
-                        let result = publish(&ctx, &store, &id, plain, path, files);
-                        if result.is_ok() {
-                            last_sequence = clipboard_sequence();
-                            last_write = Some(Instant::now());
-                        }
+                        recent_copy = None;
+                        let result =
+                            publish(&ctx, &store, &id, plain, path, files).map(|publication| {
+                                last_sequence = clipboard_sequence();
+                                recent_copy = Some(RecentCopy::new(publication, Instant::now()));
+                            });
+                        // Keep the immediate self-notification fast path. Forwarded
+                        // rewrites change the sequence; capture checks their content.
                         let _ = reply.send(result);
                     }
                 }
@@ -194,7 +196,7 @@ fn capture(
     app: &AppHandle,
     provenance: &str,
     explicit: bool,
-    self_write_recent: bool,
+    recent_copy: &mut Option<RecentCopy>,
     last_sequence: &mut Option<u32>,
 ) -> Result<()> {
     let preferences = store.settings()?;
@@ -210,15 +212,26 @@ fn capture(
     if !explicit && sequence.is_some() && sequence == *last_sequence {
         return Ok(());
     }
-    // Windows uses a publication sequence. Other platforms get a single bounded marker check.
-    // A marker on an unrelated later copy never suppresses that copy indefinitely.
-    if !explicit && (provenance == "startup" || (sequence.is_none() && self_write_recent)) {
-        if let Ok(marker) = ctx.get_buffer(MARKER) {
-            if let Ok(marker) = String::from_utf8(marker) {
-                if let Some((device, id)) = marker.split_once('\n') {
-                    if device == store.device && store.block(id).is_ok() {
-                        return Ok(());
-                    }
+    let marker = if explicit {
+        None
+    } else {
+        ctx.get_buffer(MARKER).ok()
+    };
+    // Retain startup compatibility with older two-line publication markers.
+    // New markers also validate content, including plain/path/cache variants.
+    if provenance == "startup" && !explicit {
+        if let Some(marker) = marker
+            .as_deref()
+            .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        {
+            if let Some((device, id)) = marker.trim_end_matches('\0').split_once('\n') {
+                if !id.contains('\n')
+                    && device == store.device
+                    && store.block(id).is_ok()
+                    && clipboard_sequence() == sequence
+                {
+                    *last_sequence = sequence;
+                    return Ok(());
                 }
             }
         }
@@ -238,7 +251,7 @@ fn capture(
             Ok(())
         };
     }
-    let mut text = ctx.get_text().ok();
+    let text = ctx.get_text().ok();
     if text
         .as_ref()
         .is_some_and(|value| value.len() > MAX_ITEM_BYTES)
@@ -271,10 +284,7 @@ fn capture(
     if clipboard_sequence() != sequence {
         return Err("Clipboard changed during capture. Copy the content again.".into());
     }
-    if text.is_none() && html.is_some() {
-        text = html.clone();
-    }
-    let captured = store.capture(Capture {
+    let mut input = Capture {
         text,
         html,
         rtf,
@@ -284,9 +294,27 @@ fn capture(
         source_name,
         attribution,
         provenance: provenance.into(),
-    })?;
+    };
+    // A clipboard forwarder may strip custom formats and change attribution.
+    // Match only a recent history Copy, never arbitrary identical history items.
+    if capture_guard::ignore_copy(
+        explicit,
+        marker.as_deref(),
+        &store.device,
+        &input,
+        recent_copy.as_ref(),
+        Instant::now(),
+    ) {
+        *last_sequence = sequence;
+        return Ok(());
+    }
+    if input.text.is_none() && input.html.is_some() {
+        input.text = input.html.clone();
+    }
+    let captured = store.capture(input)?;
     *last_sequence = sequence;
     if captured {
+        *recent_copy = None;
         let _ = app.emit("history-changed", ());
     } else if explicit {
         return Err("The clipboard contains no supported content.".into());
@@ -324,7 +352,7 @@ fn publish(
     plain: bool,
     path: bool,
     received: Option<Vec<FileRef>>,
-) -> Result<()> {
+) -> Result<PublishedCopy> {
     let block = store.block(id)?;
     let mut formats = Vec::new();
     if path && !block.files.is_empty() {
@@ -413,11 +441,8 @@ fn publish(
     if formats.is_empty() {
         return Err("This block contains no supported representation.".into());
     }
-    formats.push(ClipboardContent::Other(
-        MARKER.into(),
-        format!("{}\n{}", store.device, id).into_bytes(),
-    ));
-    let formats = publication_formats(formats)?;
+    let mut formats = publication_formats(formats)?;
+    let publication = mark_publication(&store.device, id, &mut formats)?;
     let expected_files = formats.iter().find_map(|content| match content {
         ClipboardContent::Files(files) => Some(files),
         _ => None,
@@ -433,7 +458,7 @@ fn publish(
                         return Err("Clipboard file references were not published completely. Try Copy again.".into());
                     }
                 }
-                return Ok(());
+                return Ok(publication);
             }
             Err(error) => {
                 if attempt == 2 {
@@ -443,7 +468,7 @@ fn publish(
             }
         }
     }
-    Ok(())
+    Ok(publication)
 }
 fn sensitive(ctx: &ClipboardContext) -> bool {
     ctx.get_buffer("ExcludeClipboardContentFromMonitorProcessing")

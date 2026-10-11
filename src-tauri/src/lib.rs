@@ -1,3 +1,5 @@
+#[cfg(any(feature = "desktop", test))]
+mod capture_guard;
 #[cfg(feature = "desktop")]
 mod caret;
 #[cfg(feature = "desktop")]
