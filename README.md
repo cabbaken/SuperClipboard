@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.8-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.8.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.9-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.9.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.8-windows-x64/
-  SuperClipboard-0.1.8.exe
+SuperClipboard-0.1.9-windows-x64/
+  SuperClipboard-0.1.9.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -87,9 +87,11 @@ Content that exceeds a capture limit is rejected rather than deliberately trunca
 
 ## LAN connection and sync
 
-Open **Devices & sync** from the main-panel toolbar on both desktop computers. Under **This computer**, choose a name, enable LAN sharing, and choose **Save LAN settings**. Under **Add a computer**, select **Create a code** on one computer and **Use a code** on the other. Share the code, approve the request on the source, then choose **Finish pairing** on the receiver. Under **Paired computers**, choose **Sync now** on either computer for a two-way exchange.
+Open **Devices & sync** from the main-panel toolbar on both desktop computers. Under **This computer**, choose a name, enable LAN sharing, and choose **Save LAN settings**. Under **Add a computer**, select **Create a code** on one computer and **Use a code** on the other. Share the code, approve the request on the source, then choose **Finish pairing** on the receiver. New copies then sync automatically to approved computers. Both computers need **0.1.9 or later** for automatic sending in both directions; **Sync now** remains available to check for missed history.
 
-**Network settings** contains the port and startup-sync option. **Sync with paired devices on startup** runs once at launch; later copies need another sync. Peer address changes are under **Connection details**; firewall/Tailscale guidance and discovery are under **Connection help & nearby discovery**. **Back to clips** or Escape returns to your previous filters and selection.
+**Network settings** contains the port and **Sync existing history on startup** option. The checked default catches up retained history at launch; new copies sync automatically even when this option is unchecked. Enabling sharing or adding a paired computer also starts a catch-up exchange. Peer address changes are under **Connection details**; firewall/Tailscale guidance and discovery are under **Connection help & nearby discovery**. **Back to clips** or Escape returns to your previous filters and selection.
+
+Accepted copies, pin/local-only changes, shared deletions and added archive records schedule a history exchange. Rapid changes are combined while an exchange is running. Offline peers retry with increasing delays up to roughly 30 seconds; idle sync workers do not repeatedly poll peers. Received changes can relay to other paired computers without creating duplicate events. Disabling sharing or removing a peer stops delivery to it. Pending retry state is in memory; after restarting with startup catch-up unchecked, use **Sync now** or make another shared change to catch up retained history. Delivery latency over physical networks has not been benchmarked.
 
 Connections are encrypted and tied to approved device keys. Nearby discovery does not grant trust. Use address entry when discovery is blocked, and update a paired device's address after its IP changes. Default ports are TCP `45877` and UDP `45878`; allow the app through the firewall on the private network. Sharing is disabled by default.
 
@@ -99,7 +101,7 @@ Text, HTML/RTF, PNG images and file references sync with their original event ID
 
 History sync does not transfer file/folder bytes. **Copy files** requests them on demand and publishes local cache paths after verification. In the main panel, **Download** lets you choose a folder and saves a separate copy inside a new `SuperClipboard-<time>-<uuid>` subfolder. It preserves existing files and does not change the clipboard. Both actions show progress and support cancellation. Verified cache entries work offline. Copy's cache is limited to 2 GiB of file bytes and 100,000 entries; Download supports up to 16 GiB per transfer outside that cache.
 
-Both computers need 0.1.6 or later for file transfer. The originating paired computer must be online for uncached files. **Copy paths** and **Copy plain text** bypass transfer. See [LAN sync](docs/LAN-sync-protocol.md) and [Download, Copy, cache and transfer rules](docs/LAN-file-transfer.md). Continuous sync and browser companion connections remain unimplemented.
+Both computers need 0.1.6 or later for file transfer. The originating paired computer must be online for uncached files. **Copy paths** and **Copy plain text** bypass transfer. See [LAN sync](docs/LAN-sync-protocol.md) and [Download, Copy, cache and transfer rules](docs/LAN-file-transfer.md). Browser companion connections remain unimplemented.
 
 ## Development environment
 
@@ -160,14 +162,14 @@ Build the release executable:
 .\scripts\dev.ps1 -Build
 ```
 
-This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.8`, the executable is `build/target/release/SuperClipboard-0.1.8.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
+This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.9`, the executable is `build/target/release/SuperClipboard-0.1.9.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.8` packages are preserved, so the next-release example uses `0.1.9`:
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.9` packages are preserved, so the next-release example uses `0.1.10`:
 
 ```powershell
-pnpm version:set 0.1.9
+pnpm version:set 0.1.10
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -177,10 +179,10 @@ pnpm version:set 0.1.9
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.9.exe
-build/releases/SuperClipboard-0.1.9-windows-x64/
-build/releases/SuperClipboard-0.1.9-windows-x64.zip
-build/releases/SuperClipboard-0.1.9-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.10.exe
+build/releases/SuperClipboard-0.1.10-windows-x64/
+build/releases/SuperClipboard-0.1.10-windows-x64.zip
+build/releases/SuperClipboard-0.1.10-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -301,6 +303,10 @@ The **0.1.8 interface cleanup** passed all 49 browser cases, 21 TypeScript tests
 
 The **0.1.8 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and a matching SHA-256 checksum. All 30 previous release program/archive/checksum files retained their hashes. Running apps, history and the OS clipboard were preserved.
 
+The **0.1.9 automatic sync** passed 47 Rust tests, 21 TypeScript tests and all 49 browser cases on October 12. New encrypted TCP fixtures use three isolated stores to check burst copies, mixed image/file references, relaying, idle quiescence, pin/local-only changes, shared deletion, offline retry, a stalled handshake, corrected peer addresses, LAN disable/re-enable, archive import and private-item exclusion. These tests do not require manual sync and do not touch the user's clipboard. Browser device IPC remains mocked; physical LAN/Tailscale latency and native clipboard acceptance remain unverified.
+
+The **0.1.9 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `04a84e578df6356d29ee971b35b0c5e5067dde949ce44a8481c9572c5cc5218c`. All 36 earlier release program/archive/checksum files retained their hashes. Running apps, history and the OS clipboard were preserved.
+
 ## Browser behavior
 
 The browser edition uses SQL.js for the SQLite format and persists database snapshots in IndexedDB. Writes are serialized with Web Locks; BroadcastChannel refreshes other open tabs. A current browser with these capabilities is required.
@@ -314,7 +320,7 @@ Browser clipboard reads need an explicit user action and a secure context, such 
 | `src/App.vue`, `src/style.css` | panel, blocks, preview, preferences, keyboard interaction |
 | `src/domain/` | shared types, SQLite schema, browser history logic |
 | `src/adapters/` | browser and Tauri storage/clipboard interfaces |
-| `src-tauri/src/lan.rs`, `src-tauri/src/sync.rs`, `src/components/LanDevices.vue` | paired encrypted LAN transport, reconciliation and Devices UI |
+| `src-tauri/src/lan.rs`, `src-tauri/src/sync.rs`, `src-tauri/src/live_sync.rs`, `src/components/LanDevices.vue` | paired encrypted LAN transport, reconciliation, automatic scheduling and Devices UI |
 | `src-tauri/src/transfer.rs`, `src/adapters/transfers.ts`, `src/components/FileTransferProgress.vue` | streamed file/folder Download, cached Copy, cancellation and cache protection |
 | `src-tauri/src/store.rs` | native SQLite, retention, validation, import/export |
 | `src-tauri/src/native.rs` | clipboard notifications, capture, native publishing |
@@ -326,6 +332,6 @@ The original product and research documents remain design references. The curren
 
 ## Next stages
 
-Paired manual/startup history sync and on-demand file/folder Download and Copy are implemented. Physical LAN, native file-paste and cross-OS runtime validation remain necessary. Exact historical file snapshots, partial-transfer resume, continuous sync and encryption at rest are not implemented. Protocol 1 is a custom SuperClipboard protocol; it does not interoperate with LocalSend.
+Paired automatic history sync, manual/startup catch-up and on-demand file/folder Download and Copy are implemented. Physical LAN, native file-paste and cross-OS runtime validation remain necessary. Exact historical file snapshots, partial-transfer resume and encryption at rest are not implemented. Protocol 1 is a custom SuperClipboard protocol; it does not interoperate with LocalSend.
 
 Other unfinished areas include native iOS/iPadOS integration, Wayland support, stronger source attribution outside Windows, encryption at rest, automatic paste into a target application, signed installers, and measured performance targets. The mobile web interface is a browser view, not a native background clipboard manager.

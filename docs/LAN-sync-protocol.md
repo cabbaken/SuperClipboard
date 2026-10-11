@@ -1,6 +1,6 @@
 # LAN connection and history sync
 
-Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport; 0.1.7 adds Tailscale IPv4 address support. Version 0.1.8 puts device settings and pairing instructions on a dedicated page inside the main panel. This document describes history synchronization; file bytes remain separate from the history exchange.
+Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport; 0.1.7 adds Tailscale IPv4 address support. Version 0.1.8 puts device settings and pairing instructions on a dedicated page inside the main panel. Version 0.1.9 adds automatic history sync after committed changes. This document describes history synchronization; file bytes remain separate from the history exchange.
 
 ## Connect two computers
 
@@ -9,13 +9,23 @@ Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on
 3. On Computer A, select **Create a code** under **Add a computer**, check **This computer's address**, and choose **Create pairing code**. Use its reachable LAN or Tailscale IPv4 address and port; automatic address suggestions can select a different interface. The code expires after five minutes.
 4. On Computer B, select **Use a code**, paste A's code, and choose **Connect with code**. **Use another address** exposes an optional override for another interface or route.
 5. Keep A's page open and approve B's request after checking its name and device key. On B, choose **Finish pairing**. Both sides now retain the other's device ID and public key.
-6. Under **Paired computers**, choose **Sync now** on either computer. The exchange sends missing history in both directions. **Sync with paired devices on startup** runs once when the app starts; it does not continuously propagate new copies.
+6. Copy an item on either computer; it appears automatically in the other computer's history. Both computers need **0.1.9 or later** for automatic sending in both directions. Under **Paired computers**, **Sync now** checks for missed history. **Sync existing history on startup** controls initial catch-up at launch; new copies sync automatically even when it is unchecked.
 
 **Connection help & nearby discovery** contains firewall/Tailscale guidance and **Find nearby computers**. Discovery results do not authorize a device; pairing still requires a code and approval. If discovery is blocked or its UDP port is occupied, pairing by code/address still works. Open a paired computer's **Connection details** to update its address when its IP changes; the stored public key remains the trust boundary. Removing a computer revokes future requests and is checked between encrypted payload chunks. It does not erase clips already received by that computer.
 
 **Back to clips** or Escape returns to the history with its filters and selection preserved; Ctrl+K returns to search. Returning to Devices & sync retains unfinished form values while the window stays open. The settings page scrolls within the main panel at small sizes.
 
 The browser edition explains that native LAN sharing is unavailable. LAN settings and device trust are separate from appearance/capture preferences. A failed listener or LAN initialization leaves the local library usable.
+
+### Automatic delivery
+
+With LAN sharing enabled, committed accepted copies, pin/local-only updates, shared deletions and newly imported archive records wake a background coordinator. It keeps one pending history generation per approved peer. Changes made during an exchange remain pending for the next exchange; rapid copies coalesce without dropping their distinct events. Received changes also wake the coordinator, allowing A → B → C delivery when only adjacent computers are paired. Equal revisions do not schedule further changes, so completed exchanges settle without a continuous loop.
+
+At most four outgoing background jobs run at once, including jobs finishing after a listener restart. TCP connection and Noise handshake happen before acquiring the shared sync/file-transfer operation guard, so an unreachable or stalled peer cannot hold that guard. The encrypted reconciliation itself still uses the guard. A busy operation retries after 200 ms plus device jitter. Other failures back off from 500 ms to a 30-second cap, plus 0–199 ms jitter. The coordinator waits for committed changes, peer/configuration changes or pending retry deadlines; it does not poll idle peers. There is no measured delivery-latency guarantee.
+
+Adding a peer, enabling sharing or restarting its listener schedules catch-up. At app launch, the checked default **Sync existing history on startup** sends retained history; unchecking it skips only that initial exchange. Later copies still trigger automatic sync. Disabled sharing and removed approvals stop delivery, and changed peer addresses wake pending work immediately. Retry state is in memory; retained history survives restart, but with startup catch-up unchecked it needs a later shared change, a new pairing or **Sync now** to initiate an exchange.
+
+The wire protocol and archive schema are unchanged. Older protocol-1 builds can receive an automatic exchange, but their own later copies require manual/startup sync. Update both computers to 0.1.9 or later for automatic sending in both directions. Files/folders send references and metadata automatically; their bytes remain on demand. The receiving OS clipboard remains unchanged.
 
 ### Tailscale and virtual LANs
 
@@ -74,4 +84,6 @@ The 0.1.7 address regression reproduced the old Tailscale rejection and now chec
 
 The 0.1.8 UI cleanup passed all 49 browser cases, 21 TypeScript and 42 Rust tests on October 12. Device regressions cover the main-panel page, grouped port/startup settings, invitation-port updates, keyboard pairing tabs, live approval requests, preserved forms/history filters, disabled sync while sharing is off and narrow-page scrolling. Light/default and dark/minimum layouts were inspected; device IPC remains mocked in the browser fixtures.
 
-Physical LAN/firewall/VPN testing and macOS/Linux runtime validation remain necessary. Discovery broadcast behavior is network-dependent. File-content transfer is implemented in 0.1.6. There is no continuous sync, transfer resume, tombstone retirement, companion-browser connection, encryption at rest or LocalSend interoperability.
+The 0.1.9 automatic sync passed all 47 Rust, 21 TypeScript and 49 browser cases on October 12. New real encrypted TCP fixtures exercise three production-configured LAN instances: burst copies, mixed PNG/file references without transferring file bytes, relaying, pin/private/shared-deletion propagation and idle quiescence. Additional fixtures cover offline retries, a stalled handshake without blocking reachable peers, address correction without stale-error overwrite, disabled/re-enabled sharing, imports, never-shared private clips and peer removal. Scheduler tests cover pending changes, bounded concurrency, backoff and stale completions. The Windows release build and program-only package checks passed; these tests leave the user's history and clipboard intact.
+
+Physical LAN/firewall/VPN testing and macOS/Linux runtime validation remain necessary. Discovery broadcast behavior is network-dependent. File-content transfer is implemented in 0.1.6. Transfer resume, tombstone retirement, companion-browser connections, encryption at rest and LocalSend interoperability remain unimplemented.
