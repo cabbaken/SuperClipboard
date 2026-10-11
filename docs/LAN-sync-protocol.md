@@ -1,6 +1,6 @@
 # LAN connection and history sync
 
-Implemented on October 11, 2026 for SuperClipboard 0.1.5. This covers connection and history synchronization. On-demand file/folder transfer remains separate work from section 11 of the product design.
+Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport. This document describes history synchronization; file bytes remain separate from the history exchange.
 
 ## Connect two computers
 
@@ -20,8 +20,9 @@ The browser edition explains that native LAN sharing is unavailable. LAN setting
 | Content or action | Behavior |
 | --- | --- |
 | Text, HTML, RTF, PNG | Event metadata and supported bytes are synchronized; received content is available offline. |
-| Files and folders | Ordered references and recorded metadata are synchronized. File bytes are not sent. |
-| Remote file Copy | Rejected, even if the foreign path happens to exist locally. Copy paths remains available. |
+| Files and folders | Ordered references and recorded metadata are synchronized. File bytes move only on demand. |
+| Remote file Copy | In 0.1.6, transfers to a local verified cache before publishing local file references. Copy paths still copies original paths as text. |
+| Remote file Download | In 0.1.6, saves a separate copy under a chosen folder without changing the clipboard. |
 | Current OS clipboard | Unchanged by synchronization. Received records are not recaptured as new local events. |
 | Pin / unpin | Reconciled by logical revision and actor ID. |
 | Local-only clip | Excluded, including its identifier if it has never been advertised. |
@@ -31,7 +32,7 @@ The browser edition explains that native LAN sharing is unavailable. LAN setting
 | Delete on paired devices | Removes the local event and retains a permanent deletion record. Offline peers receive it on reconnect. Private copies are protected from incoming changes. |
 | Manual archive export | Still includes local-only content. Excludes LAN settings, keys, peers, revisions and deletion records. Archive schema remains 1. |
 
-Remote blocks show the originating paired device and its last-known address. Unpaired archive origins show **Another device**. File paths remain provenance and never become local received file references. Download and Copy, source checking, transfer progress/cancellation, folder manifests and caching are not implemented in this pass.
+Remote blocks show the originating paired device and its last-known address. Unpaired archive origins show **Another device**. Original file paths remain provenance; Copy publishes completed local cache paths. See [file-transfer behavior and limits](LAN-file-transfer.md) for source checks, progress/cancellation, manifests and offline cache reuse.
 
 ## Transport and trust
 
@@ -59,4 +60,4 @@ Limits are 100,000 advertised event revisions, 400,000 payload hashes, 32 MiB pe
 
 Rust tests exercise real encrypted TCP pairing and bidirectional sync between isolated stores, restart/startup sync, persisted keys, changed-key rejection, revocation, expired/wrong invitations, port conflicts, large multi-frame text, images and file references. Store tests cover repeated sync, concurrent pin convergence, local-only withdrawal/re-sharing, offline deletion after restart and archive import, retention, immutable content, corruption and payload reuse. Browser regressions cover opt-in settings, pairing approval, address changes, sync/removal, offline errors and local-library availability after a LAN error. Browser IPC mocks are UI evidence, not a second physical computer.
 
-Physical LAN/firewall/VPN testing and macOS/Linux runtime validation remain necessary. Discovery broadcast behavior is network-dependent. There is no continuous sync, file-content transfer, transfer resume, tombstone retirement, companion-browser connection, encryption at rest or LocalSend interoperability.
+Physical LAN/firewall/VPN testing and macOS/Linux runtime validation remain necessary. Discovery broadcast behavior is network-dependent. File-content transfer is implemented in 0.1.6. There is no continuous sync, transfer resume, tombstone retirement, companion-browser connection, encryption at rest or LocalSend interoperability.
