@@ -28,7 +28,7 @@ export function desktopAdapter(): Adapter {
       if (!path || Array.isArray(path)) return null;
       return invoke<ImportResult>('import_archive', { path });
     },
-    copy: (block, plain = false, path = false) => invoke('copy_block', { id: block.id, plain, path }),
+    copy: (block, plain = false, path = false, job) => invoke('copy_block', { id: block.id, plain, path, ...(job ? { job } : {}) }),
     async onChange(callback) { return listen('history-changed', callback); },
     status: () => invoke('capture_status'),
     async hide() { await getCurrentWindow().hide(); },

@@ -5,7 +5,10 @@ import { adapter } from './adapters';
 import { defaults, type Block, type Settings } from './domain/types';
 import { blockSizeLabel, fileSizeLabel } from './domain/format';
 import ImagePreview from './components/ImagePreview.vue';
+import FileTransferProgress from './components/FileTransferProgress.vue';
+import { useFileTransfers } from './adapters/transfers';
 import './side-panel.css';
+const transfers = useFileTransfers();
 
 const items = ref<Block[]>([]); const total = ref(0); const ready = ref(false); const busy = ref(false);
 const search = ref(''); const pinned = ref(false); const selectedId = ref(''); const message = ref('');
@@ -51,8 +54,9 @@ async function action(task: () => Promise<void>) {
 }
 async function copy(item: Block, plain = false) {
   if (plain && !item.textHash) return;
-  await action(async () => { await adapter.copy(item, plain); await adapter.hide(); });
+  await action(async () => { await transfers.copy(item, plain); await adapter.hide(); });
 }
+async function cancelTransfer() { try { await transfers.cancel(); } catch (error) { message.value = errorText(error); } }
 async function pin(item: Block) {
   await action(async () => { await adapter.update(item.id, !item.pinned, item.localOnly); await refresh(); });
 }
@@ -129,7 +133,7 @@ function keydown(event: KeyboardEvent) {
     return;
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); searchInput.value?.focus(); return; }
-  if (event.key === 'Escape') { event.preventDefault(); void dismiss(); return; }
+  if (event.key === 'Escape') { event.preventDefault(); if (transfers.progress.value) void cancelTransfer(); else void dismiss(); return; }
   const card = (event.target as HTMLElement)?.closest<HTMLElement>('.side-clip');
   if (card && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
     const item = items.value.find(item => `side-clip-${item.id}` === card.id);
@@ -191,6 +195,7 @@ onUnmounted(() => { version++; dispose?.(); clearTimeout(timer); media.removeEve
       </article>
       <button v-if="hasMore" ref="loadMoreButton" class="load-more" :class="{ selected: loadMoreSelected }" :aria-current="loadMoreSelected ? 'true' : undefined" :aria-busy="loadingMore" @focus="selectLoadMore" @click="loadMore" :disabled="busy || loadingMore">Load more clips</button>
     </section>
+    <FileTransferProgress v-if="transfers.progress.value" :progress="transfers.progress.value" @cancel="cancelTransfer" />
     <footer class="side-footer"><span><kbd>↵</kbd> {{ loadMoreSelected ? 'Load more' : 'Copy' }}</span><span><kbd>{{ modifier }} ↵</kbd> Plain text</span><LoaderCircle v-if="busy || loadingMore" :size="14" /><span v-else class="side-capture">{{ preferences.paused ? 'Capture paused' : '↑ ↓ Browse' }}</span></footer>
     <div v-if="menu" ref="menuElement" class="clip-context-menu" role="menu" aria-label="Clip actions" :style="{ left: `${menu.x}px`, top: `${menu.y}px` }" @contextmenu.prevent>
       <button role="menuitem" @click="menuAction(item => copy(item))" :disabled="busy || (!adapter.desktop && menu.item.kind === 'files')"><Copy :size="16" />Copy<kbd>↵</kbd></button>

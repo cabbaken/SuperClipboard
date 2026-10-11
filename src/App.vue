@@ -10,6 +10,10 @@ import ShortcutEditor from './components/ShortcutEditor.vue';
 import LanDevices from './components/LanDevices.vue';
 import { lan } from './adapters/lan';
 import type { LanStatus } from './domain/lan';
+import { useFileTransfers, type FileStatus } from './adapters/transfers';
+import FileTransferProgress from './components/FileTransferProgress.vue';
+const transfers = useFileTransfers();
+const fileStatus = ref<FileStatus>();
 
 const items = ref<Block[]>([]); const total = ref(0); const stats = ref<Stats>({ total: 0, pinned: 0, text: 0, image: 0, files: 0, bytes: 0, sources: [] });
 const preferences = ref<Settings>({ ...defaults, excludedApps: [] }); const draft = ref<Settings>({ ...defaults, excludedApps: [] });
@@ -77,7 +81,16 @@ function navigate(nextView = 'all', nextType = '', nextSource = '') { view.value
 function reset() { search.value = ''; navigate(); }
 async function changePin(item: Block) { await action(async () => { await adapter.update(item.id, !item.pinned, item.localOnly); await refresh(); notify(item.pinned ? 'Clip unpinned' : 'Clip pinned'); }); }
 async function changeLocal(item: Block) { await action(async () => { await adapter.update(item.id, item.pinned, !item.localOnly); await refresh(); notify(item.localOnly ? 'Clip eligible for LAN sharing' : 'Clip kept local'); }); }
-async function copy(item: Block, plain = false, paths = false) { await action(async () => { await adapter.copy(item, plain, paths); notify(paths ? 'Paths copied' : plain ? 'Plain text copied · paste in your destination app' : 'Copied · paste in your destination app'); }); }
+async function copy(item: Block, plain = false, paths = false) { await action(async () => { await transfers.copy(item, plain, paths); if (item.files.length) await refreshFileStatus(item); notify(paths ? 'Paths copied' : plain ? 'Plain text copied · paste in your destination app' : 'Copied · paste in your destination app'); }); }
+let fileStatusVersion = 0;
+async function refreshFileStatus(item?: Block) {
+  const current = ++fileStatusVersion; fileStatus.value = undefined;
+  if (!adapter.desktop || !item?.files.length) return;
+  try { const status = await transfers.status(item.id); if (current === fileStatusVersion) fileStatus.value = status; } catch { /* Copy/Download report actionable errors. */ }
+}
+watch(selected, item => { void refreshFileStatus(item); });
+async function download(item: Block) { await action(async () => { const result = await transfers.download(item); if (result) notify(`Saved to ${result.directory}`); }); }
+async function cancelTransfer() { try { await transfers.cancel(); } catch (error) { notify(String(error), true); } }
 function showSettings() { settingsError.value = ''; shortcutRecording.value = false; draft.value = { ...preferences.value, excludedApps: [...preferences.value.excludedApps] }; modal.value = 'settings'; }
 async function saveSettings() {
   if (shortcutRecording.value) return;
@@ -216,7 +229,7 @@ function keydown(event: KeyboardEvent) {
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); searchInput.value?.focus(); return; }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); if (!preferences.value.paused) modal.value = 'new'; return; }
   if ((event.ctrlKey || event.metaKey) && event.key === ',') { event.preventDefault(); showSettings(); return; }
-  if (event.key === 'Escape') { if (modal.value) modal.value = null; else if (search.value) search.value = ''; else void adapter.hide(); return; }
+  if (event.key === 'Escape') { if (transfers.progress.value) { event.preventDefault(); void cancelTransfer(); } else if (modal.value) modal.value = null; else if (search.value) search.value = ''; else void adapter.hide(); return; }
   if (event.key === 'Tab' && modal.value) {
     const controls = [...document.querySelectorAll<HTMLElement>('.modal button:not(:disabled), .modal input, .modal select, .modal textarea')].filter(element => element.offsetParent !== null);
     const first = controls[0]; const last = controls.at(-1);
@@ -302,16 +315,18 @@ onUnmounted(() => { dispose?.(); media.removeEventListener('change', onTheme); d
         <section v-if="selected" class="detail-panel" aria-label="Clip preview"><div class="detail-header"><span>PREVIEW</span><div><button class="icon-button" :title="selected.pinned ? 'Unpin' : 'Pin'" :aria-label="selected.pinned ? 'Unpin selected clip' : 'Pin selected clip'" @click="changePin(selected)"><Pin :size="17" :fill="selected.pinned ? 'currentColor' : 'none'" /></button><button class="icon-button" title="Delete clip" aria-label="Delete selected clip" @click="modal = 'delete'"><Trash2 :size="17" /></button></div></div>
           <div class="detail-title"><div class="detail-type-icon"><component :is="icon(selected.kind)" :size="23" :stroke-width="1.5" /></div><div><h2>{{ selected.kind === 'text' ? 'Text clip' : selected.kind === 'image' ? 'Image clip' : 'Files & folders' }}</h2><p>{{ selected.sourceName }}<span>·</span>{{ date(selected) }}</p></div></div>
           <div class="detail-content"><ImagePreview v-if="selected.imageHash" :hash="selected.imageHash" /><div v-if="selected.files.length" class="file-list"><div v-for="file in selected.files" :key="file.path" class="file-item"><Folder v-if="file.directory" :size="22" /><FileText v-else :size="22" /><div><strong>{{ file.name }}</strong><code>{{ file.path }}</code><small>{{ fileSizeLabel(file) }}</small></div></div><p class="inline-note">File references point to the original location. Files are not embedded in history archives.</p></div><pre v-if="selected.textHash" class="text-preview">{{ detailLoading ? 'Loading full text…' : selectedText }}</pre></div>
-          <div v-if="origin(selected)" class="inline-note">From {{ origin(selected) }}<span v-if="selected.files.length"> · Remote file references; file bytes are not included in history sync.</span></div>
+          <div v-if="origin(selected)" class="inline-note">From {{ origin(selected) }}<span v-if="selected.files.length"> · {{ fileStatus?.message || 'Copy downloads files to the local cache. Download saves a separate copy.' }}</span></div>
           <div class="detail-meta"><div v-if="selected.imageHash"><span>Image size</span><strong>{{ selected.imageSize == null ? 'Size unavailable' : formatBytes(selected.imageSize) }}</strong></div><div><span>Captured</span><strong>{{ selected.provenance === 'startup' ? 'Original time unknown · startup observation' : date(selected) }}</strong></div><div><span>Source app</span><strong>{{ selected.sourceName }}<small v-if="selected.attribution !== 'confirmed'">{{ selected.attribution === 'unknown' ? ' · unavailable' : ' · inferred' }}</small></strong></div><div><span>Sharing</span><button class="meta-button" @click="changeLocal(selected)">{{ selected.localOnly ? 'Local only' : 'Eligible for LAN sharing' }}<ChevronDown :size="12" /></button></div></div>
-          <div class="detail-actions"><button class="primary-button" @click="copy(selected)" :disabled="busy || (!adapter.desktop && selected.kind === 'files')"><Copy :size="16" />Copy {{ selected.kind === 'image' ? 'image' : selected.kind === 'files' ? 'files' : 'clip' }}<kbd>↵</kbd></button><button v-if="selected.textHash" class="secondary-button" @click="copy(selected, true)" :disabled="busy" :aria-keyshortcuts="modifier === '⌘' ? 'Meta+Enter' : 'Control+Enter'">Copy plain text<kbd>{{ modifier }} ↵</kbd></button><button v-if="selected.files.length" class="secondary-button" @click="copy(selected, false, true)">Copy paths</button><button v-if="adapter.desktop && lanStatus?.config.enabled && !selected.localOnly" class="secondary-button danger-text" @click="modal = 'shared-delete'">Delete on paired devices</button><p>Then paste in the app you need.</p></div>
+          <div class="detail-actions"><button class="primary-button" @click="copy(selected)" :disabled="busy || (!adapter.desktop && selected.kind === 'files')"><Copy :size="16" />Copy {{ selected.kind === 'image' ? 'image' : selected.kind === 'files' ? 'files' : 'clip' }}<kbd>↵</kbd></button><button v-if="adapter.desktop && selected.files.length && origin(selected)" class="secondary-button" @click="download(selected)" :disabled="busy"><ArrowDownToLine :size="16" />Download</button><button v-if="selected.textHash" class="secondary-button" @click="copy(selected, true)" :disabled="busy" :aria-keyshortcuts="modifier === '⌘' ? 'Meta+Enter' : 'Control+Enter'">Copy plain text<kbd>{{ modifier }} ↵</kbd></button><button v-if="selected.files.length" class="secondary-button" @click="copy(selected, false, true)" :disabled="busy">Copy paths</button><button v-if="adapter.desktop && lanStatus?.config.enabled && !selected.localOnly" class="secondary-button danger-text" @click="modal = 'shared-delete'" :disabled="busy">Delete on paired devices</button><p>Then paste in the app you need.</p></div>
         </section>
       </div>
+      <FileTransferProgress v-if="transfers.progress.value" :progress="transfers.progress.value" @cancel="cancelTransfer" />
       <footer class="statusbar"><button @click="pause" :disabled="!ready || busy" :aria-label="preferences.paused ? 'Resume capture' : 'Pause capture'"><span class="status-dot" :class="{ paused: preferences.paused }"></span>{{ preferences.paused ? 'Capture paused' : adapter.desktop ? 'Capture running' : 'Ready to capture' }}<Play v-if="preferences.paused" :size="12" /><Pause v-else :size="12" /></button><span class="status-detail" :title="captureStatus">{{ captureStatus }}</span><span><Keyboard :size="13" />↑ ↓ to browse<span class="footer-separator">·</span>↵ to copy</span></footer>
     </main>
     <input ref="importInput" class="hidden-input" type="file" accept=".scclip" @change="onArchive" /><input ref="imageInput" class="hidden-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" @change="addImage" /><input ref="backgroundInput" class="hidden-input" type="file" accept="image/*" @change="background" />
     <div v-if="contextMenu" ref="contextMenuElement" class="clip-context-menu" role="menu" aria-label="Clip actions" :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }" @contextmenu.prevent>
       <button role="menuitem" :disabled="busy || (!adapter.desktop && contextMenu.item.kind === 'files')" @click="menuAction(item => copy(item))"><Copy :size="16" />Copy<kbd>↵</kbd></button>
+      <button v-if="adapter.desktop && contextMenu.item.files.length && origin(contextMenu.item)" role="menuitem" :disabled="busy" @click="menuAction(download)"><ArrowDownToLine :size="16" />Download</button>
       <button v-if="contextMenu.item.textHash" role="menuitem" :disabled="busy" @click="menuAction(item => copy(item, true))"><FileText :size="16" />Copy plain text<kbd>{{ modifier }} ↵</kbd></button>
       <div class="menu-divider" role="separator"></div>
       <button role="menuitem" :disabled="busy" @click="menuAction(changePin)"><Pin :size="16" :fill="contextMenu.item.pinned ? 'currentColor' : 'none'" />{{ contextMenu.item.pinned ? 'Unpin' : 'Pin' }}</button>

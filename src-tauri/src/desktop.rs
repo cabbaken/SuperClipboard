@@ -5,6 +5,7 @@ use crate::{
     native::Native,
     panel_layout::{side_layout, SideAnchor},
     store::{Result, Store},
+    transfer::{DownloadResult, FileStatus, Transfers},
 };
 use std::{
     path::PathBuf,
@@ -22,6 +23,7 @@ pub struct Backend {
     native: Arc<Native>,
     shortcut_error: Mutex<Option<String>>,
     lan: Result<Arc<Lan>>,
+    transfers: Arc<Transfers>,
 }
 #[tauri::command]
 async fn lan_status(state: State<'_, Backend>) -> Result<LanStatus> {
@@ -212,9 +214,49 @@ async fn import_archive(
     Ok(result)
 }
 #[tauri::command]
-async fn copy_block(state: State<'_, Backend>, id: String, plain: bool, path: bool) -> Result<()> {
+async fn copy_block(
+    state: State<'_, Backend>,
+    id: String,
+    plain: bool,
+    path: bool,
+    job: Option<String>,
+) -> Result<()> {
     let native = state.native.clone();
-    blocking(move || native.copy(id, plain, path)).await
+    let store = state.store.clone();
+    let transfers = state.transfers.clone();
+    blocking(move || {
+        let block = store.block(&id)?;
+        if !plain && !path && !block.files.is_empty() && block.origin_device != store.device {
+            let job = job.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+            transfers.copy(&id, &job, |files| {
+                native.copy(id.clone(), false, false, Some(files))
+            })
+        } else {
+            native.copy(id, plain, path, None)?;
+            transfers.clipboard_replaced();
+            Ok(())
+        }
+    })
+    .await
+}
+#[tauri::command]
+async fn download_block(
+    state: State<'_, Backend>,
+    id: String,
+    directory: String,
+    job: String,
+) -> Result<DownloadResult> {
+    let transfers = state.transfers.clone();
+    blocking(move || transfers.download(&id, &PathBuf::from(directory), &job)).await
+}
+#[tauri::command]
+fn cancel_transfer(state: State<'_, Backend>, job: String) -> Result<()> {
+    state.transfers.cancel(&job)
+}
+#[tauri::command]
+async fn file_status(state: State<'_, Backend>, id: String) -> Result<FileStatus> {
+    let transfers = state.transfers.clone();
+    blocking(move || transfers.status(&id)).await
 }
 #[tauri::command]
 async fn capture_now(state: State<'_, Backend>) -> Result<()> {
@@ -345,6 +387,11 @@ pub fn run() {
                     lan.report_error(error);
                 }
             }
+            let transfer_handle = app.handle().clone();
+            let cache = std::fs::canonicalize(&data)?.join("file-cache");
+            let transfers = Transfers::new(store.clone(), lan.clone(), cache, move |progress| {
+                let _ = transfer_handle.emit("file-transfer-progress", progress);
+            });
             let shortcut_error = app
                 .global_shortcut()
                 .register(shortcut.as_str())
@@ -354,6 +401,7 @@ pub fn run() {
                 store,
                 native,
                 lan,
+                transfers,
                 shortcut_error: Mutex::new(shortcut_error),
             });
             let open = MenuItem::with_id(app, "open", "Open main panel", true, None::<&str>)?;
@@ -422,6 +470,9 @@ pub fn run() {
             export_archive,
             import_archive,
             copy_block,
+            download_block,
+            cancel_transfer,
+            file_status,
             capture_now,
             capture_status,
             open_main_panel,

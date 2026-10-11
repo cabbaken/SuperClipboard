@@ -61,7 +61,7 @@ export interface Adapter {
   saveSettings(settings: Settings): Promise<void>;
   exportArchive(): Promise<ExportResult>;
   importArchive(file?: File): Promise<ImportResult | null>;
-  copy(block: Block, plain?: boolean, path?: boolean): Promise<void>;
+  copy(block: Block, plain?: boolean, path?: boolean, job?: string): Promise<void>;
   onChange(callback: () => void): Promise<() => void>;
   status(): Promise<string>;
   hide(): Promise<void>;

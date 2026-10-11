@@ -28,6 +28,7 @@ enum Request {
         id: String,
         plain: bool,
         path: bool,
+        files: Option<Vec<FileRef>>,
         reply: Sender<Result<()>>,
     },
 }
@@ -86,9 +87,10 @@ impl Native {
                         id,
                         plain,
                         path,
+                        files,
                         reply,
                     } => {
-                        let result = publish(&ctx, &store, &id, plain, path);
+                        let result = publish(&ctx, &store, &id, plain, path, files);
                         if result.is_ok() {
                             last_sequence = clipboard_sequence();
                             last_write = Some(Instant::now());
@@ -133,13 +135,20 @@ impl Native {
             .recv_timeout(Duration::from_secs(30))
             .map_err(|_| "Clipboard read timed out.")?
     }
-    pub fn copy(&self, id: String, plain: bool, path: bool) -> Result<()> {
+    pub fn copy(
+        &self,
+        id: String,
+        plain: bool,
+        path: bool,
+        files: Option<Vec<FileRef>>,
+    ) -> Result<()> {
         let (sender, receiver) = mpsc::channel();
         self.sender
             .send(Request::Copy {
                 id,
                 plain,
                 path,
+                files,
                 reply: sender,
             })
             .map_err(|_| "Clipboard worker unavailable.")?;
@@ -308,7 +317,14 @@ fn file_ref(value: String) -> FileRef {
             .map(|d| d.as_millis() as u64),
     }
 }
-fn publish(ctx: &ClipboardContext, store: &Store, id: &str, plain: bool, path: bool) -> Result<()> {
+fn publish(
+    ctx: &ClipboardContext,
+    store: &Store,
+    id: &str,
+    plain: bool,
+    path: bool,
+    received: Option<Vec<FileRef>>,
+) -> Result<()> {
     let block = store.block(id)?;
     let mut formats = Vec::new();
     if path && !block.files.is_empty() {
@@ -330,13 +346,19 @@ fn publish(ctx: &ClipboardContext, store: &Store, id: &str, plain: bool, path: b
         ));
     } else {
         if !block.files.is_empty() {
-            if block.origin_device != store.device {
-                return Err("These files belong to another device. History sync transfers references only; use Copy paths to view the original locations.".into());
+            if block.origin_device != store.device && received.is_none() {
+                return Err("Remote files must complete their transfer before copying.".into());
             }
-            for file in &block.files {
+            let local_files = received.as_ref().unwrap_or(&block.files);
+            for file in local_files {
                 let metadata = std::fs::metadata(&file.path).map_err(|_| {
                     format!("{} is missing or unavailable on this computer.", file.name)
                 })?;
+                if metadata.is_dir() != file.directory
+                    || (!file.directory && file.size.is_some_and(|size| metadata.len() != size))
+                {
+                    return Err(format!("{} has changed since it was copied.", file.name));
+                }
                 if file.modified.is_some_and(|original| {
                     metadata
                         .modified()
@@ -350,8 +372,7 @@ fn publish(ctx: &ClipboardContext, store: &Store, id: &str, plain: bool, path: b
                     ));
                 }
             }
-            let files = block
-                .files
+            let files = local_files
                 .iter()
                 .map(|file| {
                     #[cfg(target_os = "linux")]
