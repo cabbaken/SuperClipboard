@@ -266,6 +266,8 @@ onMounted(async () => {
 onUnmounted(() => { dispose?.(); media.removeEventListener('change', onTheme); document.removeEventListener('keydown', keydown); document.removeEventListener('paste', paste); document.removeEventListener('pointerdown', dismissContextMenu); window.removeEventListener('resize', dismissContextMenuOnResize); clearTimeout(queryTimer); clearTimeout(toastTimer); });
 </script>
 
+<style src="./main-panel.css"></style>
+
 <style scoped>
 .settings-error{color:var(--error);font-size:14px;line-height:1.6;overflow-wrap:anywhere;margin:16px 0 0}
 .card-bottom{flex-wrap:wrap;row-gap:5px}
