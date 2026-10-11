@@ -43,9 +43,14 @@ Search keeps keyboard focus during and after loading, so you can type immediatel
 Both panels show saved PNG sizes and file sizes recorded when copied. Unavailable
 sizes are labeled; totals with unknown file or folder sizes are marked partial.
 Use Open main panel for the full library, Preferences, and archive tools.
-Open Devices & sync on both computers to enable optional LAN sharing. Create a
-pairing code on one computer, connect with it on the other, approve the request,
-then choose Finish pairing. Sync now exchanges history in both directions.
+Open Devices & sync from the main-panel toolbar on both computers. Under This
+computer, enable optional LAN sharing and choose Save LAN settings. Under Add a
+computer, choose Create a code on one computer and Use a code on the other.
+Approve the request on the source, then choose Finish pairing on the receiver.
+Under Paired computers, Sync now exchanges history in both directions. Network
+settings contains the port and startup-sync option. Connection details contains
+each paired computer's address. Connection help & nearby discovery has setup
+guidance. Back to clips or Escape returns to your history filters and selection.
 Text/images and file references are shared. Copy a remote file/folder clip to
 transfer its files to the local cache before copying. In the main panel, Download
 saves a separate copy in a new folder under the location you choose. Both actions
