@@ -10,5 +10,6 @@ mod native;
 mod panel_layout;
 pub mod store;
 pub mod sync;
+pub mod transfer;
 #[cfg(feature = "desktop")]
 pub use desktop::run;

@@ -3,6 +3,7 @@ use crate::{
     models::Block,
     store::{err, now, Result, Store},
     sync::{self, Bundle, Inventory, Payload, Revision},
+    transfer::{self, Control},
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -613,13 +614,16 @@ impl Lan {
         peer.address = SocketAddr::new(remote.ip(), hello.port).to_string();
         peer.name = hello.name;
         channel.authorization = Some((self.store.clone(), peer.id.clone(), channel.key.clone()));
-        if hello.operation != "sync" {
+        if hello.operation != "sync" && hello.operation != "files" {
             return Err("Unsupported LAN operation.".into());
         }
         let _operation = self
             .operation
             .try_lock()
             .map_err(|_| "Another sync or transfer is running. Try again shortly.")?;
+        if hello.operation == "files" {
+            return transfer::serve(&self.store, channel);
+        }
         let local = self.store.sync_snapshot()?;
         channel.send_json(&Answer {
             value: Some(local.clone()),
@@ -718,14 +722,45 @@ impl Lan {
         (self.notify)();
         result
     }
+    pub(crate) fn with_files<T>(
+        &self,
+        block: &Block,
+        control: &Control,
+        action: impl FnOnce(&mut Channel) -> Result<T>,
+    ) -> Result<T> {
+        control.check()?;
+        self.enabled()?;
+        let _operation = self
+            .operation
+            .try_lock()
+            .map_err(|_| "Another sync or transfer is running. Try again shortly.")?;
+        let peer = self
+            .peers()?
+            .into_iter()
+            .find(|p| p.id == block.origin_device)
+            .ok_or(
+                "The original source device is not paired. Pair it and sync before downloading.",
+            )?;
+        let mut channel = Channel::connect_cancellable(
+            address(&peer.address)?,
+            &self.identity,
+            Some(&peer.public_key),
+            control,
+        )?;
+        channel.control = Some(control.clone());
+        channel.authorization = Some((self.store.clone(), peer.id, channel.key.clone()));
+        channel.send_json(&self.hello("files", String::new()))?;
+        action(&mut channel)
+    }
 }
 
-struct Channel {
+pub(crate) struct Channel {
     stream: TcpStream,
     transport: snow::TransportState,
     key: String,
     authorization: Option<(Arc<Store>, String, String)>,
-    sharing: Option<String>,
+    pub(crate) sharing: Option<String>,
+    control: Option<Control>,
 }
 fn valid_requests(requests: &[String], items: &[Revision]) -> bool {
     let available: HashSet<_> = items.iter().map(|r| &r.id).collect();
@@ -754,6 +789,19 @@ impl Channel {
     fn connect(endpoint: SocketAddr, identity: &Identity, expected: Option<&str>) -> Result<Self> {
         let stream = TcpStream::connect_timeout(&endpoint, Duration::from_secs(5))
             .map_err(|e| format!("Source offline or blocked by firewall: {e}"))?;
+        Self::handshake(stream, identity, true, expected)
+    }
+    fn connect_cancellable(
+        endpoint: SocketAddr,
+        identity: &Identity,
+        expected: Option<&str>,
+        control: &Control,
+    ) -> Result<Self> {
+        control.check()?;
+        let stream = TcpStream::connect_timeout(&endpoint, Duration::from_secs(5))
+            .map_err(|e| format!("Source offline or blocked by firewall: {e}"))?;
+        control.socket(&stream)?; // Cancellation can interrupt the Noise handshake too.
+        control.check()?;
         Self::handshake(stream, identity, true, expected)
     }
     fn accept(stream: TcpStream, identity: &Identity) -> Result<Self> {
@@ -808,9 +856,13 @@ impl Channel {
             key,
             authorization: None,
             sharing: None,
+            control: None,
         })
     }
-    fn check(&self) -> Result<()> {
+    pub(crate) fn check(&self) -> Result<()> {
+        if let Some(control) = &self.control {
+            control.check()?;
+        }
         if let Some((store, id, key)) = &self.authorization {
             let config: Config = store.lan_get("config")?.unwrap_or_default();
             let peers: Vec<Peer> = store.lan_get("peers")?.unwrap_or_default();
@@ -825,7 +877,7 @@ impl Channel {
         }
         Ok(())
     }
-    fn send(&mut self, bytes: &[u8]) -> Result<()> {
+    pub(crate) fn send(&mut self, bytes: &[u8]) -> Result<()> {
         self.check()?;
         let mut output = vec![0; bytes.len() + 16];
         let n = self
@@ -834,7 +886,7 @@ impl Channel {
             .map_err(err)?;
         write_frame(&mut self.stream, &output[..n])
     }
-    fn read(&mut self) -> Result<Vec<u8>> {
+    pub(crate) fn read(&mut self) -> Result<Vec<u8>> {
         self.check()?;
         let bytes = read_frame(&mut self.stream)?;
         let mut output = vec![0; bytes.len()];
@@ -842,6 +894,7 @@ impl Channel {
             .transport
             .read_message(&bytes, &mut output)
             .map_err(err)?;
+        self.check()?;
         output.truncate(n);
         Ok(output)
     }
@@ -871,19 +924,25 @@ impl Channel {
         }
         Ok(output)
     }
-    fn send_json<T: Serialize>(&mut self, value: &T) -> Result<()> {
+    pub(crate) fn send_json<T: Serialize>(&mut self, value: &T) -> Result<()> {
         let bytes = serde_json::to_vec(value).map_err(err)?;
         if bytes.len() > MAX_JSON {
             return Err("LAN metadata exceeds 32 MB.".into());
         }
         self.send_bytes(&bytes)
     }
-    fn read_json<T: DeserializeOwned>(&mut self) -> Result<T> {
+    pub(crate) fn read_json<T: DeserializeOwned>(&mut self) -> Result<T> {
         serde_json::from_slice(&self.read_bytes(MAX_JSON)?).map_err(err)
     }
-    fn answer<T: DeserializeOwned>(&mut self) -> Result<T> {
+    pub(crate) fn answer<T: DeserializeOwned>(&mut self) -> Result<T> {
         let answer: Answer<T> = self.read_json()?;
         answer.value.ok_or(answer.error)
+    }
+    pub(crate) fn send_answer<T: Serialize>(&mut self, value: &T) -> Result<()> {
+        self.send_json(&Answer {
+            value: Some(value),
+            error: String::new(),
+        })
     }
     fn send_bundle(&mut self, bundle: &Bundle, known: &mut HashSet<String>) -> Result<()> {
         self.sharing = bundle.block.as_ref().map(|b| b.id.clone());
@@ -932,10 +991,10 @@ impl Channel {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::models::{Capture, Query};
-    fn fixture(dir: &std::path::Path, name: &str) -> Arc<Lan> {
+    pub(crate) fn fixture(dir: &std::path::Path, name: &str) -> Arc<Lan> {
         let lan = Lan::new(
             Arc::new(Store::open(&dir.join(format!("{name}.sqlite3"))).unwrap()),
             || {},
@@ -953,7 +1012,7 @@ mod tests {
         .unwrap();
         lan
     }
-    fn pair(a: &Arc<Lan>, b: &Arc<Lan>) {
+    pub(crate) fn pair(a: &Arc<Lan>, b: &Arc<Lan>) {
         let code = a
             .invite(&format!("127.0.0.1:{}", a.config().unwrap().port))
             .unwrap();
@@ -1170,6 +1229,104 @@ mod tests {
             .unwrap_err()
             .contains("approval was removed"));
         drop(channel);
+        a.stop().unwrap();
+        b.stop().unwrap();
+    }
+
+    #[test]
+    fn corrupt_file_checksum_and_streamed_source_error_never_publish_partial_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = fixture(dir.path(), "a");
+        let b = fixture(dir.path(), "b");
+        pair(&a, &b);
+        let source = dir.path().join("file.txt");
+        std::fs::write(&source, b"correct").unwrap();
+        a.store
+            .capture(Capture {
+                text: None,
+                html: None,
+                rtf: None,
+                image: None,
+                files: Some(vec![crate::models::FileRef {
+                    path: source.to_string_lossy().into_owned(),
+                    name: "file.txt".into(),
+                    directory: false,
+                    size: Some(7),
+                    modified: None,
+                }]),
+                source_id: "test".into(),
+                source_name: "Test".into(),
+                attribution: "confirmed".into(),
+                provenance: "manual".into(),
+            })
+            .unwrap();
+        b.sync_peer(&a.store.device).unwrap();
+        let block = b
+            .store
+            .query(&Query {
+                text: "".into(),
+                source: "".into(),
+                kind: "".into(),
+                pinned: false,
+                limit: 50,
+                offset: 0,
+            })
+            .unwrap()
+            .blocks
+            .remove(0);
+        for source_error in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            b.set_address(&a.store.device, &listener.local_addr().unwrap().to_string())
+                .unwrap();
+            let identity = a.identity.clone();
+            let expected = block.clone();
+            let server = thread::spawn(move || {
+                let (stream, _) = listener.accept().unwrap();
+                let mut channel = Channel::accept(stream, &identity).unwrap();
+                let hello: Hello = channel.read_json().unwrap();
+                assert_eq!(hello.operation, "files");
+                let request: serde_json::Value = channel.read_json().unwrap();
+                assert_eq!(request, serde_json::json!({"id": expected.id}));
+                channel.send_answer(&serde_json::json!({ "version": 1, "id": expected.id, "origin": expected.origin_device, "roots": expected.files,
+                    "entries": [{ "root": 0, "path": [], "directory": false, "size": 7, "modified": null }], "total": 7 })).unwrap();
+                assert!(channel.read_json::<bool>().unwrap());
+                channel.send(b"\0correct").unwrap();
+                if source_error {
+                    channel
+                        .send(b"\x03Changed: source changed during transfer.")
+                        .unwrap();
+                } else {
+                    let mut bad = vec![1];
+                    bad.extend_from_slice("00".repeat(32).as_bytes());
+                    channel.send(&bad).unwrap();
+                }
+            });
+            let cache = dir.path().join(if source_error {
+                "error-cache"
+            } else {
+                "corrupt-cache"
+            });
+            let transfers = crate::transfer::Transfers::new(
+                b.store.clone(),
+                Ok(b.clone()),
+                cache.clone(),
+                |_| {},
+            );
+            let result = transfers.copy(&block.id, &uuid::Uuid::new_v4().to_string(), |_| {
+                panic!("Invalid files must not reach the clipboard")
+            });
+            let error = result.unwrap_err();
+            assert!(
+                error.contains(if source_error {
+                    "Changed:"
+                } else {
+                    "integrity"
+                }),
+                "{error}"
+            );
+            server.join().unwrap();
+            assert!(std::fs::read_dir(&cache).unwrap().next().is_none());
+        }
         a.stop().unwrap();
         b.stop().unwrap();
     }
