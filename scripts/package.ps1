@@ -40,6 +40,8 @@ Enter to copy and close. Ctrl+Enter copies plain text. Escape dismisses the pane
 Use Up/Down to browse. After the last loaded clip, Down selects Load more clips;
 Enter loads the next page and selects its first clip while keeping the panel open.
 Search keeps keyboard focus during and after loading, so you can type immediately.
+History Copy keeps the original block. Immediate matching GameViewer clipboard
+echoes are filtered; normal copies from other apps still create separate blocks.
 Both panels show saved PNG sizes and file sizes recorded when copied. Unavailable
 sizes are labeled; totals with unknown file or folder sizes are marked partial.
 Use Open main panel for the full library, Preferences, and archive tools.
