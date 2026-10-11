@@ -46,8 +46,12 @@ Use Open main panel for the full library, Preferences, and archive tools.
 Open Devices & sync on both computers to enable optional LAN sharing. Create a
 pairing code on one computer, connect with it on the other, approve the request,
 then choose Finish pairing. Sync now exchanges history in both directions.
-Text/images are shared; file/folder bytes are not transferred. Local-only clips
-are excluded. Allow the app through the firewall on your private network.
+Text/images and file references are shared. Copy a remote file/folder clip to
+transfer its files to the local cache before copying. In the main panel, Download
+saves a separate copy in a new folder under the location you choose. Both actions
+show progress and support cancellation; verified cached files work offline.
+Both computers need a build with file transfer. Local-only clips are excluded.
+Allow the app through the firewall on your private network.
 In Preferences, record a global shortcut or use Type shortcut for combinations
 such as Alt+Space. Save preferences applies it; Cancel keeps the saved shortcut.
 Choose Quit from the tray menu to stop capture and exit.
