@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.6-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.6.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.7-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.7.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.6-windows-x64/
-  SuperClipboard-0.1.6.exe
+SuperClipboard-0.1.7-windows-x64/
+  SuperClipboard-0.1.7.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -91,6 +91,8 @@ Open **Devices & sync** on both desktop computers and enable LAN sharing. On one
 
 Connections are encrypted and tied to approved device keys. Nearby discovery does not grant trust. Use address entry when discovery is blocked, and update a paired device's address after its IP changes. Default ports are TCP `45877` and UDP `45878`; allow the app through the firewall on the private network. Sharing is disabled by default.
 
+For Tailscale, update both computers to **0.1.7 or later** and enter numeric Tailscale IPv4 addresses with the configured TCP port, for example `100.101.102.103:45877`. The address check accepts the shared `100.64.0.0/10` range; older builds reject it. Pair by code with manual address entry, or update an existing peer's saved address. The current listener uses IPv4; MagicDNS hostnames are not accepted. See [Tailscale setup](docs/LAN-sync-protocol.md#tailscale-and-virtual-lans).
+
 Text, HTML/RTF, PNG images and file references sync with their original event IDs and provenance. The current OS clipboard stays unchanged. Pin changes reconcile deterministically. Normal deletion, Clear Unpinned and retention stay local; **Delete on paired devices** retains a permanent deletion record for offline peers. Already received private copies stay protected.
 
 History sync does not transfer file/folder bytes. **Copy files** requests them on demand and publishes local cache paths after verification. In the main panel, **Download** lets you choose a folder and saves a separate copy inside a new `SuperClipboard-<time>-<uuid>` subfolder. It preserves existing files and does not change the clipboard. Both actions show progress and support cancellation. Verified cache entries work offline. Copy's cache is limited to 2 GiB of file bytes and 100,000 entries; Download supports up to 16 GiB per transfer outside that cache.
@@ -156,14 +158,14 @@ Build the release executable:
 .\scripts\dev.ps1 -Build
 ```
 
-This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.6`, the executable is `build/target/release/SuperClipboard-0.1.6.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
+This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.7`, the executable is `build/target/release/SuperClipboard-0.1.7.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.6` packages are preserved, so the next-release example uses `0.1.7`:
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.7` packages are preserved, so the next-release example uses `0.1.8`:
 
 ```powershell
-pnpm version:set 0.1.7
+pnpm version:set 0.1.8
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -173,10 +175,10 @@ pnpm version:set 0.1.7
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.7.exe
-build/releases/SuperClipboard-0.1.7-windows-x64/
-build/releases/SuperClipboard-0.1.7-windows-x64.zip
-build/releases/SuperClipboard-0.1.7-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.8.exe
+build/releases/SuperClipboard-0.1.8-windows-x64/
+build/releases/SuperClipboard-0.1.8-windows-x64.zip
+build/releases/SuperClipboard-0.1.8-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -290,6 +292,8 @@ The **0.1.5 Windows release build and package checks passed**: matching executab
 October 11 on-demand transfer validation passed **21 TypeScript tests, 41 Rust tests, and all 44 browser cases**. Actual encrypted TCP fixtures cover files/folders, integrity failures, source changes and privacy, cancellation/retry including cancellation before native job startup, offline/restart reuse, cache eviction/clipboard protection and owned crash cleanup. A Windows batch regression preserves mixed file/image representations. Browser IPC mocks cover both actions, publication failure/retry and side-panel completion. Light main-panel and dark side-panel progress layouts were inspected. Physical LAN, large-transfer/disk-exhaustion runtime and fresh packaged native clipboard paste remain unverified.
 
 The **0.1.6 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `66efd89ad664854496e178a75e42cd51723c70d656dbc89ca9fd13dfd2ea9c6e`. All 18 pre-existing release program/archive/checksum files retained their hashes. The running 0.1.4 app/history was preserved.
+
+The **0.1.7 Tailscale correction** passed 42 Rust, 21 TypeScript and all 44 browser cases. The new regression reproduced the old rejection, then verified shared-range boundaries, rejection of neighboring public ranges and invitation encoding. The Windows release build and package checks passed, with four program-only entries and matching versions/x64 architecture/checksum; all 24 earlier release files retained their hashes. Browser address-entry checks use mocked IPC; actual tailnet routing, firewall/access rules and native paste remain unverified.
 
 ## Browser behavior
 

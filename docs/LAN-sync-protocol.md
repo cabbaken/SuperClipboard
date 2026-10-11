@@ -1,12 +1,12 @@
 # LAN connection and history sync
 
-Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport. This document describes history synchronization; file bytes remain separate from the history exchange.
+Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport; 0.1.7 adds Tailscale IPv4 address support. This document describes history synchronization; file bytes remain separate from the history exchange.
 
 ## Connect two computers
 
 1. Run a protocol-1 build of SuperClipboard on both computers. Open **Devices & sync** in each main panel.
 2. Enable LAN sharing, choose a device name, and save. The default TCP port is `45877`; UDP discovery uses `45878`. Allow the app through the firewall on the private network.
-3. On Computer A, check **This computer's address** and choose **Create pairing code**. Use its reachable LAN IPv4 address; automatic address suggestions can select a VPN interface.
+3. On Computer A, check **This computer's address** and choose **Create pairing code**. Use its reachable LAN or Tailscale IPv4 address and port; automatic address suggestions can select a different interface.
 4. Paste the code on Computer B and choose **Connect with code**. An optional address override handles another interface or route.
 5. Approve B's request on A. On B, choose **Finish pairing**. Both sides now retain the other's device ID and public key.
 6. Choose **Sync now** on either computer. The exchange sends missing history in both directions. **Sync with paired devices on startup** runs once when the app starts; it does not continuously propagate new copies.
@@ -14,6 +14,14 @@ Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on
 **Find nearby computers** is a convenience. Discovery results do not authorize a device; pairing still requires a code and approval. If discovery is blocked or its UDP port is occupied, pairing by code/address still works. Update a paired device's address when its IP changes; the stored public key remains the trust boundary. Removing a computer revokes future requests and is checked between encrypted payload chunks. It does not erase clips already received by that computer.
 
 The browser edition explains that native LAN sharing is unavailable. LAN settings and device trust are separate from appearance/capture preferences. A failed listener or LAN initialization leaves the local library usable.
+
+### Tailscale and virtual LANs
+
+Version 0.1.7 accepts the shared IPv4 range `100.64.0.0/10` used by Tailscale, in addition to private LAN, link-local and loopback addresses. Older builds reject these addresses both when creating/using pairing codes and when accepting incoming connections, so update both computers.
+
+On Computer A, enter its own Tailscale IPv4 address and TCP port in **This computer's address**, for example `100.101.102.103:45877`, then create the code. On Computer B, use that code; **Address override** can replace its endpoint with Computer A's Tailscale address. For an existing pair, update each saved **Device address** to the other computer's Tailscale address. Use manual address entry for VPN peers rather than depending on nearby discovery. Device approval, pinned keys, and encrypted history/file transfer work through the same protocol.
+
+The current listener supports IPv4. Enter numeric addresses, not MagicDNS hostnames. Tailscale access rules and the host firewall must permit the configured TCP port. Allowing this range does not establish VPN membership: the existing invitation and device-key checks still authorize every peer. See [Tailscale's address documentation](https://tailscale.com/docs/concepts/tailscale-ip-addresses) for the address range.
 
 ## Content and deletion
 
@@ -40,7 +48,7 @@ The custom protocol uses [`snow` 0.9.6](https://docs.rs/snow/0.9.6/snow/) with `
 
 A pairing code contains the source device ID, public key, endpoint and a random 256-bit invitation secret. The invitation expires after five minutes and is invalidated by approval or rejection. The receiver pins the source key before sending the secret through the encrypted channel; the source approves the receiver's handshake key. Share codes only with the intended computer. Paired connections require the saved device ID/key match. A changed key requires verification and re-pairing.
 
-The TCP listener binds IPv4 interfaces only and accepts private, link-local and loopback addresses. Four connection handlers can run at once. Socket reads/writes time out after 15 seconds; initial connects time out after five seconds. TCP frames use a two-byte ciphertext length. Larger objects use an encrypted eight-byte logical length and encrypted chunks of at most 60,000 plaintext bytes. Device removal, disabled sharing and local-only changes are rechecked between frames.
+The TCP listener binds IPv4 interfaces only and accepts private, link-local, loopback and shared VPN (`100.64.0.0/10`) addresses. Public IPv4 addresses outside those ranges remain rejected. Four connection handlers can run at once. Socket reads/writes time out after 15 seconds; initial connects time out after five seconds. TCP frames use a two-byte ciphertext length. Larger objects use an encrypted eight-byte logical length and encrypted chunks of at most 60,000 plaintext bytes. Device removal, disabled sharing and local-only changes are rechecked between frames.
 
 Local working storage and `.scclip` archives remain unencrypted. Protocol traffic is encrypted. This protocol is not compatible with ordinary LocalSend clients and has not received an independent security audit.
 
@@ -59,5 +67,7 @@ Limits are 100,000 advertised event revisions, 400,000 payload hashes, 32 MiB pe
 ## Validation and remaining work
 
 Rust tests exercise real encrypted TCP pairing and bidirectional sync between isolated stores, restart/startup sync, persisted keys, changed-key rejection, revocation, expired/wrong invitations, port conflicts, large multi-frame text, images and file references. Store tests cover repeated sync, concurrent pin convergence, local-only withdrawal/re-sharing, offline deletion after restart and archive import, retention, immutable content, corruption and payload reuse. Browser regressions cover opt-in settings, pairing approval, address changes, sync/removal, offline errors and local-library availability after a LAN error. Browser IPC mocks are UI evidence, not a second physical computer.
+
+The 0.1.7 address regression reproduced the old Tailscale rejection and now checks both edges of `100.64.0.0/10`, invitation encoding, retained local ranges, neighboring public-range rejection and zero ports. The UI suite exercises Tailscale invitation, override and saved-peer address entry. All 42 Rust, 21 TypeScript and 44 browser cases passed on Windows; the encrypted network fixtures use loopback and do not establish actual tailnet routing.
 
 Physical LAN/firewall/VPN testing and macOS/Linux runtime validation remain necessary. Discovery broadcast behavior is network-dependent. File-content transfer is implemented in 0.1.6. There is no continuous sync, transfer resume, tombstone retirement, companion-browser connection, encryption at rest or LocalSend interoperability.
