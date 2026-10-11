@@ -59,7 +59,7 @@ onUnmounted(() => { disposed = true; dispose?.(); });
   <div class="lan-content">
     <p v-if="!desktop" class="lan-browser-note">LAN sharing is available in the desktop app. This browser keeps history in local browser storage.</p>
     <template v-else>
-      <p class="lan-intro">Connect approved computers to share clipboard history. Text and images sync; files download when you choose Copy or Download. Sync keeps your current clipboard unchanged.</p>
+      <p class="lan-intro">New copies sync automatically to approved computers. Files transfer when you choose Copy or Download. Sync keeps your current clipboard unchanged.</p>
       <div class="lan-feedback" v-if="busy || message || error">
         <p v-if="busy" role="status">Working…</p><p v-else-if="message" role="status">{{ message }}</p>
         <p v-if="error" class="lan-error" role="alert">{{ error }}</p>
@@ -83,7 +83,7 @@ onUnmounted(() => { disposed = true; dispose?.(); });
               <details class="lan-details"><summary>Network settings</summary>
                 <label>LAN port<input v-model.number="config.port" aria-label="LAN port" type="number" min="1" max="65535" :disabled="busy" /></label>
                 <small>TCP port · default 45877. Allow it through the firewall. Nearby discovery uses UDP 45878.</small>
-                <label class="lan-check"><input v-model="config.syncOnStartup" type="checkbox" :disabled="busy" /><span>Sync with paired devices on startup</span></label>
+                <label class="lan-check"><input v-model="config.syncOnStartup" type="checkbox" :disabled="busy" /><span>Sync existing history on startup<small>New copies sync automatically while sharing is on.</small></span></label>
               </details>
               <button class="primary-button" @click="save" :disabled="busy">Save LAN settings</button>
             </section>
@@ -108,7 +108,7 @@ onUnmounted(() => { disposed = true; dispose?.(); });
           <div class="lan-column">
             <section class="lan-card" aria-label="Add a computer">
               <h2><Plus :size="19" />Add a computer</h2>
-              <ol class="lan-steps"><li><strong>Enable sharing</strong><span>Turn it on and save on both computers.</span></li><li><strong>Pair once</strong><span>Share a code, approve the request, then finish pairing.</span></li><li><strong>Sync history</strong><span>Choose Sync now on either paired computer.</span></li></ol>
+              <ol class="lan-steps"><li><strong>Enable sharing</strong><span>Turn it on and save on both computers.</span></li><li><strong>Pair once</strong><span>Share a code, approve the request, then finish pairing.</span></li><li><strong>Copy and sync</strong><span>Copies appear on paired computers automatically.</span></li></ol>
               <div v-if="sharing" class="lan-pairing">
                 <div class="lan-tabs" role="tablist" aria-label="Pairing method" @keydown="tabKey">
                   <button id="lan-invite-tab" role="tab" :aria-selected="pairingMode === 'invite'" :tabindex="pairingMode === 'invite' ? 0 : -1" aria-controls="lan-invite-panel" @click="pairingMode = 'invite'">Create a code</button>
@@ -140,7 +140,7 @@ onUnmounted(() => { disposed = true; dispose?.(); });
             </details>
           </div>
         </div>
-        <p class="lan-privacy"><ShieldCheck :size="17" />Connections are encrypted and verified with paired device keys. Local-only clips stay excluded. Sync runs when requested or on startup; new copies need another sync.</p>
+        <p class="lan-privacy"><ShieldCheck :size="17" />Connections are encrypted and verified with paired device keys. Local-only clips stay excluded. Offline computers catch up when reachable; Sync now also checks for missed history.</p>
       </template>
     </template>
   </div>

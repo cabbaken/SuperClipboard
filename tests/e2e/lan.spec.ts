@@ -87,7 +87,7 @@ test('network settings are grouped, saved, and keep the invitation port current'
   await page.getByText('Network settings', { exact: true }).click();
   await page.getByLabel('Device name', { exact: true }).fill('Work desktop');
   await page.getByLabel('LAN port', { exact: true }).fill('45900');
-  await page.getByLabel('Sync with paired devices on startup').uncheck();
+  await page.getByLabel('Sync existing history on startup', { exact: false }).uncheck();
   await enable(page);
   expect((await calls(page, 'lan_configure'))[0].args.config).toEqual({ enabled: true, name: 'Work desktop', port: 45900, syncOnStartup: false });
   await expect(page.getByLabel("This computer's address")).toHaveValue('192.168.1.10:45900');
@@ -107,7 +107,8 @@ test('network settings are grouped, saved, and keep the invitation port current'
 test('device instructions and controls fit the default and minimum widths', async ({ page }) => {
   await page.setViewportSize({ width: 1160, height: 780 }); await desktop(page);
   await expect(page.getByRole('button', { name: 'Save LAN settings' })).toBeInViewport();
-  await expect(page.getByText('Choose Sync now on either paired computer.', { exact: true })).toBeInViewport();
+  await expect(page.getByText('Copies appear on paired computers automatically.', { exact: true })).toBeInViewport();
+  await expect(page.getByText('New copies sync automatically to approved computers.', { exact: false })).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('devices-default-off.png'), animations: 'disabled' });
   await enable(page);
   await page.getByRole('button', { name: 'Back to clips' }).click(); await page.getByRole('button', { name: 'Devices & sync', exact: true }).click();
