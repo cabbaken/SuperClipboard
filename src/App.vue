@@ -81,9 +81,10 @@ function navigate(nextView = 'all', nextType = '', nextSource = '') { view.value
 function reset() { search.value = ''; navigate(); }
 async function changePin(item: Block) { await action(async () => { await adapter.update(item.id, !item.pinned, item.localOnly); await refresh(); notify(item.pinned ? 'Clip unpinned' : 'Clip pinned'); }); }
 async function changeLocal(item: Block) { await action(async () => { await adapter.update(item.id, item.pinned, !item.localOnly); await refresh(); notify(item.localOnly ? 'Clip eligible for LAN sharing' : 'Clip kept local'); }); }
-async function copy(item: Block, plain = false, paths = false) { await action(async () => { await transfers.copy(item, plain, paths); if (item.files.length) await refreshFileStatus(item); notify(paths ? 'Paths copied' : plain ? 'Plain text copied · paste in your destination app' : 'Copied · paste in your destination app'); }); }
+async function copy(item: Block, plain = false, paths = false) { await action(async () => { try { await transfers.copy(item, plain, paths); } finally { if (item.files.length) await refreshFileStatus(item); } notify(paths ? 'Paths copied' : plain ? 'Plain text copied · paste in your destination app' : 'Copied · paste in your destination app'); }); }
 let fileStatusVersion = 0;
 async function refreshFileStatus(item?: Block) {
+  if (item && item.id !== selected.value?.id) return;
   const current = ++fileStatusVersion; fileStatus.value = undefined;
   if (!adapter.desktop || !item?.files.length) return;
   try { const status = await transfers.status(item.id); if (current === fileStatusVersion) fileStatus.value = status; } catch { /* Copy/Download report actionable errors. */ }

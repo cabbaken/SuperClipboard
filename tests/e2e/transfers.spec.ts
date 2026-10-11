@@ -91,3 +91,15 @@ test('side panel stays open during transfer and hides only after clipboard publi
   await page.evaluate(() => { (window as any).__transfer.wait = false; });
   await page.getByRole('button', { name: 'Copy clip:', exact: false }).click(); await expect.poll(() => calls(page, 'plugin:window|hide')).toHaveLength(1);
 });
+
+test('a clipboard publication failure leaves completed cache available for retry', async ({ page }) => {
+  await desktop(page);
+  await page.evaluate(() => { const state = (window as any).__transfer; state.cached = true; state.fail = 'Clipboard file references were not published completely. Try Copy again.'; });
+  await page.getByRole('button', { name: 'Copy files', exact: false }).click();
+  await expect(page.getByRole('alert')).toContainText('Clipboard file references were not published completely');
+  await expect(page.getByText('Cached locally · verified when used', { exact: false })).toBeVisible();
+  expect(await calls(page, 'plugin:window|hide')).toHaveLength(0);
+  await page.evaluate(() => { (window as any).__transfer.fail = ''; });
+  await page.getByRole('button', { name: 'Copy files', exact: false }).click(); await expect(page.getByRole('status')).toContainText('Copied · paste');
+  expect(await calls(page, 'plugin:dialog|open')).toHaveLength(0);
+});
