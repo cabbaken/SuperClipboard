@@ -1,5 +1,11 @@
 .workspace { overflow: hidden; }
 .workspace .main-area { min-height: 0; }
+.workspace .topbar { flex-shrink: 0; flex-wrap: wrap; row-gap: 12px; padding-top: 24px; padding-bottom: 18px; }
+.workspace .topbar-actions { flex-wrap: wrap; max-width: 100%; }
+.workspace .search-toolbar { margin-bottom: 16px; }
+.workspace .devices-button { font-size: 13px; padding: 9px 10px; }
+.workspace .history-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+.workspace .devices-panel { flex: 1; min-height: 0; overflow: auto; padding: 22px 26px 26px; border-top: 1px solid var(--line); }
 .workspace .sidebar { padding: 18px 16px 12px; min-height: 0; }
 .workspace .brand { margin-bottom: 16px; }
 .workspace .section-label { margin-top: 14px; margin-bottom: 6px; flex-shrink: 0; }
@@ -12,11 +18,11 @@
 .workspace .sidebar-bottom { margin-top: 10px; padding-top: 0; flex-shrink: 0; }
 .workspace .local-note { margin: 6px 10px 10px; }
 .workspace .settings-button { padding: 12px 11px 9px; }
-.workspace .detail-panel { min-height: 0; padding: 16px 22px; }
+.workspace .detail-panel { min-height: 0; padding: 12px 22px; }
 .workspace .detail-header, .workspace .detail-title,
 .workspace .detail-meta, .workspace .detail-actions,
 .workspace .detail-panel > .inline-note { flex-shrink: 0; }
-.workspace .detail-title { margin: 12px 0; }
+.workspace .detail-title { margin: 10px 0; }
 .workspace .detail-title > div:last-child { min-width: 0; }
 .workspace .detail-title p { flex-wrap: wrap; }
 .workspace .detail-content { min-height: 80px; margin-bottom: 10px; }

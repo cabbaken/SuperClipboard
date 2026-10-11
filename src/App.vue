@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { Clipboard, Search, Pin, FileText, Image, Files, Settings2, Plus, ArrowUpRight, ArrowDownToLine, ArrowUpFromLine, Copy, Check, Pause, Play, X, ChevronDown, ChevronRight, Trash2, Monitor, Shield, CircleHelp, Command, MoreHorizontal, LockKeyhole, Folder, Keyboard, CheckCircle2, PanelRightOpen } from 'lucide-vue-next';
+import { Clipboard, Search, Pin, FileText, Image, Files, Settings2, Plus, ArrowLeft, ArrowUpRight, ArrowDownToLine, ArrowUpFromLine, Copy, Check, Pause, Play, X, ChevronDown, ChevronRight, Trash2, Monitor, Shield, CircleHelp, Command, MoreHorizontal, LockKeyhole, Folder, Keyboard, CheckCircle2, PanelRightOpen } from 'lucide-vue-next';
 import { adapter } from './adapters';
 import { bytesText, MAX_ITEM_BYTES } from './domain/history';
 import { defaults, type Block, type Capture, type Settings, type Stats } from './domain/types';
@@ -19,7 +19,8 @@ const items = ref<Block[]>([]); const total = ref(0); const stats = ref<Stats>({
 const preferences = ref<Settings>({ ...defaults, excludedApps: [] }); const draft = ref<Settings>({ ...defaults, excludedApps: [] });
 const ready = ref(false); const fatal = ref(''); const search = ref(''); const source = ref(''); const type = ref(''); const view = ref('all');
 const selectedId = ref(''); const selectedText = ref(''); const detailLoading = ref(false); const busy = ref(false); const captureStatus = ref('');
-const modal = ref<'settings' | 'new' | 'clear' | 'delete' | 'devices' | 'shared-delete' | null>(null); const newText = ref(''); const toast = ref(''); const toastError = ref(false);
+const modal = ref<'settings' | 'new' | 'clear' | 'delete' | 'shared-delete' | null>(null); const newText = ref(''); const toast = ref(''); const toastError = ref(false);
+const page = ref<'clips' | 'devices'>('clips'); const devicesVisited = ref(false); const mainHeading = ref<HTMLElement>();
 const lanStatus = ref<LanStatus>();
 const settingsError = ref(''); const shortcutRecording = ref(false);
 watch(() => draft.value.shortcut, () => { settingsError.value = ''; });
@@ -42,10 +43,14 @@ watch(modal, async (value, previous) => {
   if (value !== 'settings') shortcutRecording.value = false;
   await nextTick();
   if (value) (document.querySelector(value === 'new' ? '.modal textarea' : '.modal button') as HTMLElement | null)?.focus();
-  else previousFocus?.focus();
+  else if (previousFocus?.isConnected && previousFocus.getClientRects().length) previousFocus.focus();
+  else if (page.value === 'devices') mainHeading.value?.focus(); else searchInput.value?.focus();
 });
 const onTheme = (event: MediaQueryListEvent) => { systemDark.value = event.matches; };
 const reload = () => window.location.reload();
+function openDevices() { closeContextMenu(); devicesVisited.value = true; page.value = 'devices'; }
+function openNewClip() { page.value = 'clips'; modal.value = 'new'; }
+watch(page, async value => { await nextTick(); if (value === 'devices') mainHeading.value?.focus(); else searchInput.value?.focus(); });
 function origin(block: Block) { if (!lanStatus.value || block.originDevice === lanStatus.value.deviceId) return ''; const peer = lanStatus.value.peers.find(p => p.id === block.originDevice); return peer ? `${peer.name} · ${peer.address}` : 'Another device'; }
 async function refreshLan() { if (adapter.desktop) lanStatus.value = await lan.status(); }
 function date(block: Block) { return new Date(block.capturedAt ?? block.observedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
@@ -77,7 +82,7 @@ watch(selected, async value => {
   } catch (error) { notify(String(error), true); } finally { if (current === detailVersion) detailLoading.value = false; }
 });
 watch(theme, value => { document.documentElement.dataset.theme = value; }, { immediate: true });
-function navigate(nextView = 'all', nextType = '', nextSource = '') { view.value = nextView; type.value = nextType; source.value = nextSource; }
+function navigate(nextView = 'all', nextType = '', nextSource = '') { page.value = 'clips'; view.value = nextView; type.value = nextType; source.value = nextSource; }
 function reset() { search.value = ''; navigate(); }
 async function changePin(item: Block) { await action(async () => { await adapter.update(item.id, !item.pinned, item.localOnly); await refresh(); notify(item.pinned ? 'Clip unpinned' : 'Clip pinned'); }); }
 async function changeLocal(item: Block) { await action(async () => { await adapter.update(item.id, item.pinned, !item.localOnly); await refresh(); notify(item.localOnly ? 'Clip eligible for LAN sharing' : 'Clip kept local'); }); }
@@ -134,7 +139,7 @@ async function addImage(event: Event) {
   input.value = '';
 }
 async function paste(event: ClipboardEvent) {
-  if (!ready.value || preferences.value.paused || modal.value || ['INPUT','TEXTAREA'].includes((event.target as HTMLElement)?.tagName)) return;
+  if (!ready.value || preferences.value.paused || modal.value || page.value === 'devices' || ['INPUT','TEXTAREA'].includes((event.target as HTMLElement)?.tagName)) return;
   const clipboard = event.clipboardData; if (!clipboard) return;
   event.preventDefault();
   await action(async () => {
@@ -227,10 +232,10 @@ function keydown(event: KeyboardEvent) {
     return;
   }
   const editing = ['INPUT','TEXTAREA','SELECT'].includes((event.target as HTMLElement)?.tagName);
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); searchInput.value?.focus(); return; }
-  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); if (!preferences.value.paused) modal.value = 'new'; return; }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); page.value = 'clips'; nextTick(() => searchInput.value?.focus()); return; }
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); if (!preferences.value.paused) openNewClip(); return; }
   if ((event.ctrlKey || event.metaKey) && event.key === ',') { event.preventDefault(); showSettings(); return; }
-  if (event.key === 'Escape') { if (transfers.progress.value) { event.preventDefault(); void cancelTransfer(); } else if (modal.value) modal.value = null; else if (search.value) search.value = ''; else void adapter.hide(); return; }
+  if (event.key === 'Escape') { if (transfers.progress.value) { event.preventDefault(); void cancelTransfer(); } else if (modal.value) modal.value = null; else if (page.value === 'devices') page.value = 'clips'; else if (search.value) search.value = ''; else void adapter.hide(); return; }
   if (event.key === 'Tab' && modal.value) {
     const controls = [...document.querySelectorAll<HTMLElement>('.modal button:not(:disabled), .modal input, .modal select, .modal textarea')].filter(element => element.offsetParent !== null);
     const first = controls[0]; const last = controls.at(-1);
@@ -238,7 +243,7 @@ function keydown(event: KeyboardEvent) {
     else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
     return;
   }
-  if (modal.value) return;
+  if (modal.value || page.value === 'devices') return;
   if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
     if (editing && event.target !== searchInput.value) return;
     event.preventDefault(); const index = items.value.findIndex(item => item.id === selectedId.value); const next = Math.max(0, Math.min(items.value.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
@@ -257,7 +262,7 @@ onMounted(async () => {
     await adapter.init(); preferences.value = await adapter.settings(); ready.value = true; dispose = await adapter.onChange(() => { void refresh(); }); await refresh();
     if (adapter.desktop) {
       await refreshLan().catch(error => notify(String(error), true));
-      const { listen } = await import('@tauri-apps/api/event'); const opened = await listen('panel-opened', () => searchInput.value?.focus()); const changed = dispose; const lanChanged = await listen('lan-changed', () => { void refreshLan().catch(error => notify(String(error), true)); });
+      const { listen } = await import('@tauri-apps/api/event'); const opened = await listen('panel-opened', () => { if (page.value === 'devices') mainHeading.value?.focus(); else searchInput.value?.focus(); }); const changed = dispose; const lanChanged = await listen('lan-changed', () => { void refreshLan().catch(error => notify(String(error), true)); });
       dispose = () => { changed?.(); opened(); lanChanged(); }; nextTick(() => searchInput.value?.focus());
     }
   }
@@ -278,35 +283,43 @@ onUnmounted(() => { dispose?.(); media.removeEventListener('change', onTheme); d
   <div class="workspace" :class="{ 'has-background': !!appearance.background }" :style="appearance.background.startsWith('data:image/') ? { '--background-image': `url(${appearance.background})` } : {}">
     <aside class="sidebar">
       <div class="brand"><div class="brand-mark"><Clipboard :size="22" :stroke-width="1.8" /></div><span>SuperClipboard<small>Your copies, kept close.</small></span></div>
-      <button class="new-button" @click="modal = 'new'" :disabled="!ready || preferences.paused"><Plus :size="17" /> New clip <span>{{ modifier }} N</span></button>
+      <button class="new-button" @click="openNewClip" :disabled="!ready || preferences.paused"><Plus :size="17" /> New clip <span>{{ modifier }} N</span></button>
       <p class="section-label">LIBRARY</p>
       <nav aria-label="Clipboard library">
-        <button :class="{ active: view === 'all' && !type && !source }" @click="navigate()"><Clipboard :size="17" />All clips<span class="nav-count">{{ stats.total }}</span></button>
-        <button :class="{ active: view === 'pinned' }" @click="navigate('pinned')"><Pin :size="17" />Pinned<span class="nav-count">{{ stats.pinned }}</span></button>
+        <button :class="{ active: page === 'clips' && view === 'all' && !type && !source }" @click="navigate()"><Clipboard :size="17" />All clips<span class="nav-count">{{ stats.total }}</span></button>
+        <button :class="{ active: page === 'clips' && view === 'pinned' }" @click="navigate('pinned')"><Pin :size="17" />Pinned<span class="nav-count">{{ stats.pinned }}</span></button>
       </nav>
       <p class="section-label type-label">CONTENT</p>
       <nav aria-label="Content types">
-        <button v-for="entry in [{ value: 'text', label: 'Text', count: stats.text }, { value: 'image', label: 'Images', count: stats.image }, { value: 'files', label: 'Files & folders', count: stats.files }]" :key="entry.value" :class="{ active: type === entry.value }" @click="navigate('all', entry.value)"><component :is="icon(entry.value)" :size="17" />{{ entry.label }}<span class="nav-count">{{ entry.count }}</span></button>
+        <button v-for="entry in [{ value: 'text', label: 'Text', count: stats.text }, { value: 'image', label: 'Images', count: stats.image }, { value: 'files', label: 'Files & folders', count: stats.files }]" :key="entry.value" :class="{ active: page === 'clips' && type === entry.value }" @click="navigate('all', entry.value)"><component :is="icon(entry.value)" :size="17" />{{ entry.label }}<span class="nav-count">{{ entry.count }}</span></button>
       </nav>
       <p class="section-label type-label">COPIED FROM <CircleHelp :size="13" title="Source app is recorded when the platform can identify it." /></p>
       <nav class="source-nav" aria-label="Source apps">
-        <button v-for="app in stats.sources" :key="app.id" :class="{ active: source === app.id }" @click="navigate('all', '', app.id)"><span class="app-monogram">{{ app.name === 'Unknown' ? '?' : app.name[0]?.toUpperCase() }}</span><span class="source-name">{{ app.name }}</span><span class="nav-count">{{ app.count }}</span></button>
+        <button v-for="app in stats.sources" :key="app.id" :class="{ active: page === 'clips' && source === app.id }" @click="navigate('all', '', app.id)"><span class="app-monogram">{{ app.name === 'Unknown' ? '?' : app.name[0]?.toUpperCase() }}</span><span class="source-name">{{ app.name }}</span><span class="nav-count">{{ app.count }}</span></button>
         <p v-if="!stats.sources.length" class="sidebar-note">Apps appear as you copy.</p>
       </nav>
       <div class="sidebar-bottom">
         <div class="local-note"><Shield :size="17" /><div>Stored on this device<small>{{ formatBytes(stats.bytes) }} of saved content</small></div></div>
-        <button class="settings-button" @click="modal = 'devices'" :disabled="!ready" aria-label="Devices & sync"><Monitor :size="17" />Devices & sync</button>
         <button class="settings-button" @click="showSettings()" :disabled="!ready"><Settings2 :size="17" />Preferences<span>{{ modifier }} ,</span></button>
       </div>
     </aside>
 
     <main class="main-area" aria-label="Main panel">
-      <header class="topbar"><div><span class="eyebrow">YOUR CLIPBOARD</span><h1>{{ title }}<span>{{ total }}</span></h1></div><div class="topbar-actions"><button class="icon-button" title="Import history" aria-label="Import history" @click="requestImport" :disabled="busy || !ready"><ArrowDownToLine :size="19" /></button><button class="icon-button" title="Export history" aria-label="Export history" @click="exportArchive" :disabled="busy || !ready"><ArrowUpFromLine :size="19" /></button><button v-if="adapter.desktop" class="icon-button" title="Open side panel" aria-label="Open side panel" @click="action(async () => { await adapter.openSide(); })" :disabled="busy || !ready"><PanelRightOpen :size="19" /></button><span class="action-divider"></span><button class="read-button" @click="readClipboard" :disabled="busy || !ready || preferences.paused"><Plus :size="16" />Read clipboard</button></div></header>
+      <header class="topbar">
+        <div><span class="eyebrow">{{ page === 'devices' ? 'YOUR DEVICES' : 'YOUR CLIPBOARD' }}</span><h1 ref="mainHeading" tabindex="-1">{{ page === 'devices' ? 'Devices & sync' : title }}<span v-if="page === 'clips'">{{ total }}</span></h1></div>
+        <div v-if="page === 'clips'" class="topbar-actions">
+          <button class="secondary-button devices-button" @click="openDevices" :disabled="!ready" aria-label="Devices & sync"><Monitor :size="17" />Devices & sync</button>
+          <span class="action-divider"></span><button class="icon-button" title="Import history" aria-label="Import history" @click="requestImport" :disabled="busy || !ready"><ArrowDownToLine :size="19" /></button><button class="icon-button" title="Export history" aria-label="Export history" @click="exportArchive" :disabled="busy || !ready"><ArrowUpFromLine :size="19" /></button><button v-if="adapter.desktop" class="icon-button" title="Open side panel" aria-label="Open side panel" @click="action(async () => { await adapter.openSide(); })" :disabled="busy || !ready"><PanelRightOpen :size="19" /></button><span class="action-divider"></span><button class="read-button" @click="readClipboard" :disabled="busy || !ready || preferences.paused"><Plus :size="16" />Read clipboard</button>
+        </div>
+        <button v-else class="secondary-button" @click="page = 'clips'"><ArrowLeft :size="17" />Back to clips</button>
+      </header>
+      <section v-if="devicesVisited" v-show="page === 'devices'" class="devices-panel" aria-label="Devices & sync"><LanDevices :desktop="adapter.desktop" /></section>
+      <div v-show="page === 'clips'" class="history-panel">
       <div class="search-toolbar"><div class="search-field"><Search :size="18" /><input ref="searchInput" v-model="search" aria-label="Search clips" placeholder="Search anything you copied…" :disabled="!ready" /><button v-if="search" class="icon-button" aria-label="Clear search" @click="search = ''"><X :size="14" /></button><kbd v-else>{{ modifier }} K</kbd></div><label class="filter-select"><span class="sr-only">Filter by source app</span><select v-model="source" aria-label="Filter by source app"><option value="">All apps</option><option v-for="app in stats.sources" :key="app.id" :value="app.id">{{ app.name }}</option></select><ChevronDown :size="14" /></label></div>
       <div v-if="activeFilters" class="filter-chips"><span v-if="search">“{{ search }}”</span><span v-if="source">{{ stats.sources.find(app => app.id === source)?.name }}</span><span v-if="type">{{ type }}</span><span v-if="view === 'pinned'">Pinned</span><button @click="reset">Clear filters <X :size="12" /></button></div>
       <div v-if="fatal" class="empty-state"><Shield :size="32" /><h2>History could not be opened</h2><p>{{ fatal }}</p><button class="primary-button" @click="reload">Try again</button></div>
       <div v-else-if="!ready" class="empty-state"><Clipboard :size="32" /><h2>Opening your clipboard…</h2></div>
-      <div v-else-if="!items.length" class="empty-state"><div class="empty-illustration"><Clipboard :size="42" :stroke-width="1.3" /><span><Plus :size="15" /></span></div><h2>{{ activeFilters ? 'No matching clips' : 'A place for everything you copy' }}</h2><p>{{ activeFilters ? 'Try a different search or clear your filters.' : adapter.desktop ? 'Copy text, an image, or files. They will appear here, ready when you need them.' : 'Paste here, read your clipboard, or create a clip to get started.' }}</p><button v-if="activeFilters" class="primary-button" @click="reset">Clear filters</button><button v-else class="primary-button" @click="modal = 'new'" :disabled="preferences.paused"><Plus :size="16" />Create your first clip</button><small v-if="!adapter.desktop">Browser edition · clipboard access requires your action</small></div>
+      <div v-else-if="!items.length" class="empty-state"><div class="empty-illustration"><Clipboard :size="42" :stroke-width="1.3" /><span><Plus :size="15" /></span></div><h2>{{ activeFilters ? 'No matching clips' : 'A place for everything you copy' }}</h2><p>{{ activeFilters ? 'Try a different search or clear your filters.' : adapter.desktop ? 'Copy text, an image, or files. They will appear here, ready when you need them.' : 'Paste here, read your clipboard, or create a clip to get started.' }}</p><button v-if="activeFilters" class="primary-button" @click="reset">Clear filters</button><button v-else class="primary-button" @click="openNewClip" :disabled="preferences.paused"><Plus :size="16" />Create your first clip</button><small v-if="!adapter.desktop">Browser edition · clipboard access requires your action</small></div>
       <div v-else class="content-panes">
         <section class="clip-list" @scroll="closeContextMenu()" aria-label="Clipboard blocks"><div class="list-heading"><span>{{ search ? 'SEARCH RESULTS' : 'RECENTLY COPIED' }}</span><span>Newest first</span></div>
           <article v-for="item in items" :key="item.id" :id="`clip-${item.id}`" class="clip-card" :class="{ selected: item.id === selectedId }" @click="selectedId = item.id" @contextmenu.prevent="showContextMenu($event, item)" @keydown.enter.self="selectedId = item.id" tabindex="0" :aria-label="`${item.sourceName}: ${item.preview.slice(0,70)}`" :aria-current="item.id === selectedId ? 'true' : undefined">
@@ -323,8 +336,9 @@ onUnmounted(() => { dispose?.(); media.removeEventListener('change', onTheme); d
           <div class="detail-actions"><button class="primary-button" @click="copy(selected)" :disabled="busy || (!adapter.desktop && selected.kind === 'files')"><Copy :size="16" />Copy {{ selected.kind === 'image' ? 'image' : selected.kind === 'files' ? 'files' : 'clip' }}<kbd>↵</kbd></button><button v-if="adapter.desktop && selected.files.length && origin(selected)" class="secondary-button" @click="download(selected)" :disabled="busy"><ArrowDownToLine :size="16" />Download</button><button v-if="selected.textHash" class="secondary-button" @click="copy(selected, true)" :disabled="busy" :aria-keyshortcuts="modifier === '⌘' ? 'Meta+Enter' : 'Control+Enter'">Copy plain text<kbd>{{ modifier }} ↵</kbd></button><button v-if="selected.files.length" class="secondary-button" @click="copy(selected, false, true)" :disabled="busy">Copy paths</button><button v-if="adapter.desktop && lanStatus?.config.enabled && !selected.localOnly" class="secondary-button danger-text" @click="modal = 'shared-delete'" :disabled="busy">Delete on paired devices</button><p>Then paste in the app you need.</p></div>
         </section>
       </div>
+      </div>
       <FileTransferProgress v-if="transfers.progress.value" :progress="transfers.progress.value" @cancel="cancelTransfer" />
-      <footer class="statusbar"><button @click="pause" :disabled="!ready || busy" :aria-label="preferences.paused ? 'Resume capture' : 'Pause capture'"><span class="status-dot" :class="{ paused: preferences.paused }"></span>{{ preferences.paused ? 'Capture paused' : adapter.desktop ? 'Capture running' : 'Ready to capture' }}<Play v-if="preferences.paused" :size="12" /><Pause v-else :size="12" /></button><span class="status-detail" :title="captureStatus">{{ captureStatus }}</span><span><Keyboard :size="13" />↑ ↓ to browse<span class="footer-separator">·</span>↵ to copy</span></footer>
+      <footer class="statusbar"><button @click="pause" :disabled="!ready || busy" :aria-label="preferences.paused ? 'Resume capture' : 'Pause capture'"><span class="status-dot" :class="{ paused: preferences.paused }"></span>{{ preferences.paused ? 'Capture paused' : adapter.desktop ? 'Capture running' : 'Ready to capture' }}<Play v-if="preferences.paused" :size="12" /><Pause v-else :size="12" /></button><span class="status-detail" :title="captureStatus">{{ captureStatus }}</span><span v-if="page === 'clips'"><Keyboard :size="13" />↑ ↓ to browse<span class="footer-separator">·</span>↵ to copy</span><span v-else>Pair once · Sync when needed</span></footer>
     </main>
     <input ref="importInput" class="hidden-input" type="file" accept=".scclip" @change="onArchive" /><input ref="imageInput" class="hidden-input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" @change="addImage" /><input ref="backgroundInput" class="hidden-input" type="file" accept="image/*" @change="background" />
     <div v-if="contextMenu" ref="contextMenuElement" class="clip-context-menu" role="menu" aria-label="Clip actions" :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }" @contextmenu.prevent>
@@ -336,9 +350,8 @@ onUnmounted(() => { dispose?.(); media.removeEventListener('change', onTheme); d
       <button role="menuitem" :disabled="busy" class="danger-text" @click="menuAction(item => { selectedId = item.id; modal = 'delete'; })"><Trash2 :size="16" />Delete clip</button>
     </div>
     <Transition name="toast"><div v-if="toast" class="toast-message" :class="{ error: toastError }" :role="toastError ? 'alert' : 'status'"><Shield v-if="toastError" :size="17" /><CheckCircle2 v-else :size="17" />{{ toast }}<button @click="toast = ''" aria-label="Dismiss notification"><X :size="14" /></button></div></Transition>
-    <div v-if="modal" class="modal-backdrop" @click.self="modal = null"><section class="modal" :class="{ 'settings-modal': modal === 'settings' }" role="dialog" aria-modal="true" :aria-label="modal === 'settings' ? 'Preferences' : modal === 'devices' ? 'Devices & sync' : modal === 'new' ? 'New clip' : 'Confirm deletion'"><header><div><span class="eyebrow">SUPERCLIPBOARD</span><h2>{{ modal === 'settings' ? 'Preferences' : modal === 'devices' ? 'Devices & sync' : modal === 'shared-delete' ? 'Delete on paired devices?' : modal === 'new' ? 'Create a clip' : modal === 'clear' ? 'Clear unpinned history?' : 'Delete this clip?' }}</h2></div><button class="icon-button" @click="modal = null" aria-label="Close dialog"><X :size="20" /></button></header>
-      <LanDevices v-if="modal === 'devices'" :desktop="adapter.desktop" />
-      <template v-else-if="modal === 'new'"><p class="modal-description">Save a note, a command, or something you use often.</p><textarea v-model="newText" class="new-text" aria-label="Clip text" placeholder="Type or paste your text…" autofocus></textarea><footer class="modal-actions"><button class="secondary-button" @click="modal = null; imageInput?.click()"><Image :size="16" />Add image</button><button class="primary-button" :disabled="!newText || busy" @click="addText">Save clip</button></footer></template>
+    <div v-if="modal" class="modal-backdrop" @click.self="modal = null"><section class="modal" :class="{ 'settings-modal': modal === 'settings' }" role="dialog" aria-modal="true" :aria-label="modal === 'settings' ? 'Preferences' : modal === 'new' ? 'New clip' : 'Confirm deletion'"><header><div><span class="eyebrow">SUPERCLIPBOARD</span><h2>{{ modal === 'settings' ? 'Preferences' : modal === 'shared-delete' ? 'Delete on paired devices?' : modal === 'new' ? 'Create a clip' : modal === 'clear' ? 'Clear unpinned history?' : 'Delete this clip?' }}</h2></div><button class="icon-button" @click="modal = null" aria-label="Close dialog"><X :size="20" /></button></header>
+      <template v-if="modal === 'new'"><p class="modal-description">Save a note, a command, or something you use often.</p><textarea v-model="newText" class="new-text" aria-label="Clip text" placeholder="Type or paste your text…" autofocus></textarea><footer class="modal-actions"><button class="secondary-button" @click="modal = null; imageInput?.click()"><Image :size="16" />Add image</button><button class="primary-button" :disabled="!newText || busy" @click="addText">Save clip</button></footer></template>
       <template v-else-if="modal === 'settings'"><div class="settings-scroll"><h3>Appearance</h3><div class="settings-row"><div><strong>Theme</strong><p>Follow your system or choose a look.</p></div><div class="segmented"><button v-for="choice in ['system','light','dark'] as const" :key="choice" :class="{ active: draft.theme === choice }" @click="draft.theme = choice">{{ choice }}</button></div></div><div class="settings-row"><div><strong>Background image</strong><p>Resized locally to keep the panel light.</p></div><div class="button-group"><button class="secondary-button" @click="backgroundInput?.click()">Choose image</button><button v-if="draft.background" class="icon-button" @click="draft.background = ''" aria-label="Remove background"><X :size="16" /></button></div></div><h3>History</h3><div class="settings-row"><div><strong>Unpinned clip limit</strong><p>Pinned clips are always kept. Use 0 for unlimited.</p></div><input v-model.number="draft.retention" class="number-input" aria-label="Unpinned clip limit" type="number" min="0" max="100000" /></div><div class="settings-row"><div><strong>Exclude source apps</strong><p>Works when the source can be identified.</p></div><select v-model="draft.excludedApps" class="excluded-select" multiple aria-label="Excluded apps"><option v-for="app in stats.sources" :key="app.id" :value="app.id">{{ app.name }}</option></select></div><div v-if="adapter.desktop" class="settings-row"><div><strong>Global shortcut</strong><p>Opens the side panel. Save preferences to apply.</p></div><ShortcutEditor v-model="draft.shortcut" :disabled="busy" @recording="shortcutRecording = $event" /></div><div class="settings-row"><div><strong>Clear unpinned history</strong><p>{{ stats.total - stats.pinned }} clips · pinned clips stay.</p></div><button class="secondary-button danger-text" @click="modal = 'clear'">Clear history</button></div><div class="privacy-card"><Shield :size="19" /><p>History is stored locally. LAN sharing is optional and limited to approved devices. Archives are unencrypted and can contain sensitive content.</p></div></div><p v-if="settingsError" class="settings-error" role="alert">{{ settingsError }}</p><footer class="modal-actions"><button class="secondary-button" @click="modal = null">Cancel</button><button class="primary-button" @click="saveSettings" :disabled="busy || shortcutRecording">Save preferences</button></footer></template>
       <template v-else><p class="modal-description">{{ modal === 'shared-delete' ? 'This removes the clip here and on paired devices when they next sync. Offline devices receive the deletion when they reconnect.' : modal === 'clear' ? 'This removes all unpinned clips from this device. Export first if you want to keep a copy.' : 'This removes the clip from this device. Copies retained on paired devices stay available.' }} This cannot be undone.</p><footer class="modal-actions"><button class="secondary-button" @click="modal = null">Cancel</button><button class="danger-button" @click="modal === 'shared-delete' ? deleteShared() : modal === 'clear' ? clearHistory() : deleteSelected()" :disabled="busy">{{ modal === 'shared-delete' ? 'Delete on paired devices' : modal === 'clear' ? 'Clear unpinned' : 'Delete clip' }}</button></footer></template>
     </section></div>

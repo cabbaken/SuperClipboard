@@ -29,15 +29,18 @@ async function desktop(page: Page) {
 
 test('default main panel keeps its frame and file actions inside the viewport', async ({ page }) => {
   await page.setViewportSize({ width: 1160, height: 780 }); await desktop(page);
-  await page.screenshot({ path: test.info().outputPath('main-default.png') });
-  const dimensions = await page.evaluate(() => {
-    const detail = document.querySelector('.detail-panel')!;
-    return { rootX: document.documentElement.scrollWidth - innerWidth, rootY: document.documentElement.scrollHeight - innerHeight, detailY: detail.scrollHeight - detail.clientHeight };
-  });
-  expect(dimensions).toEqual({ rootX: 0, rootY: 0, detailY: 0 });
-  for (const name of ['Copy files', 'Download', 'Copy plain text', 'Copy paths', 'Delete on paired devices']) {
-    const bounds = await page.getByRole('button', { name, exact: false }).boundingBox();
-    expect(bounds).not.toBeNull(); expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(780);
+  await page.screenshot({ path: test.info().outputPath('main-default.png'), animations: 'disabled' });
+  for (const height of [780, 748]) {
+    await page.setViewportSize({ width: 1160, height });
+    const dimensions = await page.evaluate(() => {
+      const detail = document.querySelector('.detail-panel')!;
+      return { rootX: document.documentElement.scrollWidth - innerWidth, rootY: document.documentElement.scrollHeight - innerHeight, detailY: detail.scrollHeight - detail.clientHeight };
+    });
+    expect(dimensions).toEqual({ rootX: 0, rootY: 0, detailY: 0 });
+    for (const name of ['Copy files', 'Download', 'Copy plain text', 'Copy paths', 'Delete on paired devices']) {
+      const bounds = await page.getByRole('button', { name, exact: false }).boundingBox();
+      expect(bounds).not.toBeNull(); expect(bounds!.y + bounds!.height).toBeLessThanOrEqual(height);
+    }
   }
 });
 
@@ -52,4 +55,36 @@ test('default sidebar shows several source apps and keeps the remaining apps rea
   await page.getByRole('navigation', { name: 'Source apps' }).getByRole('button', { name: 'Another application with a long name', exact: false }).click();
   await expect(page.getByLabel('Filter by source app')).toHaveValue('source-7');
   await expect(page.locator('.clip-card')).toHaveCount(1);
+});
+
+test('Devices lives in the main panel and preserves history navigation without copying hidden clips', async ({ page }) => {
+  await desktop(page);
+  await page.getByLabel('Filter by source app').selectOption('source-1');
+  await expect(page.locator('.clip-card')).toHaveCount(1);
+  const selected = await page.locator('.clip-card[aria-current=true]').getAttribute('id');
+  await page.getByLabel('Search clips').fill('Short text');
+  await page.getByRole('main', { name: 'Main panel' }).getByRole('button', { name: 'Devices & sync', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Devices & sync', exact: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  expect(await page.evaluate(() => (window as any).__layout.calls.filter((call: any) => call.command === 'copy_block'))).toHaveLength(0);
+  await page.getByLabel('Device name', { exact: true }).fill('Unsaved name');
+  await page.getByRole('button', { name: 'Back to clips' }).click();
+  await expect(page.getByLabel('Search clips')).toBeFocused();
+  await expect(page.getByLabel('Search clips')).toHaveValue('Short text');
+  await expect(page.getByLabel('Filter by source app')).toHaveValue('source-1');
+  await expect(page.locator('.clip-card[aria-current=true]')).toHaveAttribute('id', selected!);
+  await page.getByRole('button', { name: 'Devices & sync', exact: true }).click();
+  await expect(page.getByLabel('Device name', { exact: true })).toHaveValue('Unsaved name');
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Search clips')).toBeFocused();
+  await page.getByRole('button', { name: 'Devices & sync', exact: true }).click();
+  await page.keyboard.press('Control+k');
+  await expect(page.getByLabel('Search clips')).toBeFocused();
+  await page.getByRole('button', { name: 'Devices & sync', exact: true }).click();
+  await page.getByLabel('Device name', { exact: true }).focus();
+  await page.keyboard.press('Control+n');
+  await expect(page.getByLabel('Clip text')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(page.getByLabel('Search clips')).toBeFocused();
 });
