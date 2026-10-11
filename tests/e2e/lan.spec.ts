@@ -36,11 +36,16 @@ const calls = (page: Page, command: string) => page.evaluate(command => (window 
 test('LAN is opt-in and settings, invitation address, pairing, sync and removal work', async ({ page }) => {
   await desktop(page); await expect(page.getByLabel('Enable LAN sharing', { exact: true })).not.toBeChecked(); await expect(page.getByRole('button', { name: 'Create pairing code' })).toHaveCount(0);
   await enable(page); await expect(page.getByLabel("This computer's address")).toHaveValue('192.168.1.10:45877');
+  await expect(page.getByText('Use a reachable LAN or Tailscale IPv4 address and port.', { exact: false })).toBeVisible();
+  await page.getByLabel("This computer's address").fill('100.101.102.103:45877');
   await page.getByRole('button', { name: 'Create pairing code' }).click(); await expect(page.getByLabel('Pairing code', { exact: true })).toHaveValue('scpair1:test-code');
+  expect((await calls(page, 'lan_invite'))[0].args.address).toBe('100.101.102.103:45877');
+  await page.getByLabel('Address override', { exact: true }).fill('100.64.10.20:45877');
   await page.getByLabel('Code from the other computer').fill('scpair1:other'); await page.getByRole('button', { name: 'Connect with code' }).click();
+  expect((await calls(page, 'lan_pair'))[0].args.address).toBe('100.64.10.20:45877');
   await expect(page.getByRole('status')).toHaveText('Paired with Laptop');
   await page.getByRole('button', { name: 'Sync now with Laptop' }).click(); await expect(page.getByRole('status')).toHaveText('3 received · 2 sent'); expect(await calls(page, 'copy_block')).toHaveLength(0);
-  await page.getByLabel('Address for Laptop').fill('192.168.1.30:45877'); await page.getByRole('button', { name: 'Update address' }).click(); expect((await calls(page, 'lan_address'))[0].args.address).toBe('192.168.1.30:45877');
+  await page.getByLabel('Address for Laptop').fill('100.64.10.30:45877'); await page.getByRole('button', { name: 'Update address' }).click(); expect((await calls(page, 'lan_address'))[0].args.address).toBe('100.64.10.30:45877');
   await page.getByRole('button', { name: 'Remove Laptop' }).click(); await expect(page.getByText('No paired computers yet.')).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('lan-light.png') });
 });

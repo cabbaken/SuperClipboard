@@ -33,7 +33,7 @@ onUnmounted(() => dispose?.());
         <h3>Pair a computer</h3>
         <p>On this computer, create a code and share it with the other computer. Codes expire after five minutes and approve one device.</p>
         <label>This computer's address<input v-model="endpoint" aria-label="This computer's address" placeholder="192.168.1.20:45877" :disabled="busy" /></label>
-        <small>Use a reachable LAN IP. If the suggested address belongs to a VPN, enter your LAN address.</small>
+        <small>Use a reachable LAN or Tailscale IPv4 address and port. For Tailscale, enter this computer's 100.x address.</small>
         <button class="secondary-button" @click="action(async () => { invitation = await lan.invite(endpoint); })" :disabled="busy">Create pairing code</button>
         <label v-if="invitation">Pairing code<textarea :value="invitation" aria-label="Pairing code" readonly @focus="($event.target as HTMLTextAreaElement).select()"></textarea></label>
         <label>Code from the other computer<textarea v-model="incoming" aria-label="Code from the other computer" placeholder="Paste a pairing code…" :disabled="busy"></textarea></label>

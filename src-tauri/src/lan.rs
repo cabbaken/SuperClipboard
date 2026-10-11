@@ -170,11 +170,19 @@ fn address(s: &str) -> Result<SocketAddr> {
         .parse()
         .map_err(|_| "Enter an IP address and port, for example 192.168.1.20:45877.")?;
     let allowed = match a.ip() {
-        IpAddr::V4(ip) => ip.is_private() || ip.is_loopback() || ip.is_link_local(),
+        IpAddr::V4(ip) => {
+            // Tailscale and other overlay VPNs use RFC 6598 shared address
+            // space (100.64.0.0/10), which is not classified as private IPv4.
+            let [first, second, _, _] = ip.octets();
+            ip.is_private()
+                || ip.is_loopback()
+                || ip.is_link_local()
+                || (first == 100 && (64..=127).contains(&second))
+        }
         IpAddr::V6(ip) => ip.is_loopback() || ip.is_unique_local() || ip.is_unicast_link_local(),
     };
     if !allowed || a.port() == 0 {
-        return Err("Only private LAN and loopback addresses are supported.".into());
+        return Err("Use a private LAN, link-local, loopback, or shared VPN (100.64.0.0/10) IP with a nonzero port.".into());
     }
     Ok(a)
 }
@@ -994,6 +1002,62 @@ impl Channel {
 pub(crate) mod tests {
     use super::*;
     use crate::models::{Capture, Query};
+    #[test]
+    fn address_accepts_tailscale_shared_range_and_rejects_public_hosts() {
+        for endpoint in [
+            "100.64.0.0:45877",
+            "100.101.102.103:45877",
+            "100.127.255.255:65535",
+            "10.0.0.1:45877",
+            "172.16.0.1:45877",
+            "192.168.1.20:45877",
+            "169.254.1.1:45877",
+            "127.0.0.1:45877",
+            "[::1]:45877",
+            "[fd7a:115c:a1e0::1]:45877",
+        ] {
+            assert_eq!(address(endpoint).unwrap().to_string(), endpoint);
+        }
+        for endpoint in [
+            "100.63.255.255:45877",
+            "100.128.0.0:45877",
+            "100.1.2.3:45877",
+            "8.8.8.8:45877",
+            "0.0.0.0:45877",
+            "224.0.0.1:45877",
+            "255.255.255.255:45877",
+            "100.64.0.1:0",
+            "[2606:4700:4700::1111]:45877",
+            "device.tailnet.ts.net:45877",
+        ] {
+            assert!(
+                address(endpoint).is_err(),
+                "Unexpectedly accepted {endpoint}"
+            );
+        }
+        // The same validator guards invitation creation, so prove a Tailscale
+        // endpoint survives the pairing-code encoding without opening a socket.
+        let dir = tempfile::tempdir().unwrap();
+        let lan = Lan::new(
+            Arc::new(Store::open(&dir.path().join("a.sqlite3")).unwrap()),
+            || {},
+        )
+        .unwrap();
+        lan.store
+            .lan_set(
+                "config",
+                &Config {
+                    enabled: true,
+                    ..Config::default()
+                },
+            )
+            .unwrap();
+        let code = lan.invite("100.101.102.103:45877").unwrap();
+        let invitation: Invitation =
+            serde_json::from_slice(&unhex(code.strip_prefix("scpair1:").unwrap()).unwrap())
+                .unwrap();
+        assert_eq!(invitation.address, "100.101.102.103:45877");
+    }
     pub(crate) fn fixture(dir: &std::path::Path, name: &str) -> Arc<Lan> {
         let lan = Lan::new(
             Arc::new(Store::open(&dir.join(format!("{name}.sqlite3"))).unwrap()),
