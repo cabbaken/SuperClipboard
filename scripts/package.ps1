@@ -52,6 +52,8 @@ saves a separate copy in a new folder under the location you choose. Both action
 show progress and support cancellation; verified cached files work offline.
 Both computers need a build with file transfer. Local-only clips are excluded.
 Allow the app through the firewall on your private network.
+For Tailscale, use numeric 100.x IPv4 addresses with the configured TCP port
+(default 45877). Enter addresses manually; both computers need 0.1.7 or later.
 In Preferences, record a global shortcut or use Type shortcut for combinations
 such as Alt+Space. Save preferences applies it; Cancel keeps the saved shortcut.
 Choose Quit from the tray menu to stop capture and exit.
