@@ -81,7 +81,9 @@ impl Devices {
         Transfers::new(
             self.b.store.clone(),
             Ok(self.b.clone()),
-            self.dir.path().join("file-cache"),
+            fs::canonicalize(self.dir.path())
+                .unwrap()
+                .join("file-cache"),
             progress,
         )
     }
@@ -149,6 +151,11 @@ fn encrypted_streams_preserve_order_unicode_empty_folders_and_duplicate_root_nam
     assert_eq!(fs::read(&local[1].path).unwrap(), b"one");
     assert_eq!(fs::read(&local[2].path).unwrap(), b"two");
     assert_ne!(local[0].path, folder.to_string_lossy());
+    #[cfg(windows)]
+    assert!(
+        local.iter().all(|f| !f.path.starts_with(r"\\?\")),
+        "Clipboard paths must use ordinary shell paths."
+    );
     assert!(same_roots(
         &devices.b.store.block(&block.id).unwrap().files,
         &block.files
@@ -206,6 +213,8 @@ fn cached_copy_and_download_work_offline_after_restart_and_download_never_publis
         .unwrap();
     assert_eq!(fs::read(&result.files[0].path).unwrap(), b"saved bytes");
     assert!(!Path::new(&result.directory).starts_with(&restarted.cache));
+    #[cfg(windows)]
+    assert!(!result.directory.starts_with(r"\\?\"));
     fs::write(&result.files[0].path, b"editable durable download").unwrap();
     restarted
         .copy(&block.id, &job(), |files| {

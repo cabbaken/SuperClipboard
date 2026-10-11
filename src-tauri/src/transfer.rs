@@ -536,7 +536,7 @@ fn local_refs(content: &Path, manifest: &Manifest) -> Result<Vec<FileRef>> {
             let path = content.join(name);
             let meta = checked_path(&path)?;
             Ok(FileRef {
-                path: path.to_string_lossy().into_owned(),
+                path: display_path(&path),
                 name: name.clone(),
                 directory: meta.is_dir(),
                 size: if meta.is_file() {
@@ -548,6 +548,21 @@ fn local_refs(content: &Path, manifest: &Manifest) -> Result<Vec<FileRef>> {
             })
         })
         .collect()
+}
+fn display_path(path: &Path) -> String {
+    let value = path.to_string_lossy();
+    #[cfg(windows)]
+    {
+        if let Some(rest) = value.strip_prefix(r"\\?\UNC\") {
+            return format!(r"\\{rest}");
+        }
+        if let Some(rest) = value.strip_prefix(r"\\?\") {
+            if rest.as_bytes().get(1) == Some(&b':') {
+                return rest.into();
+            }
+        }
+    }
+    value.into_owned()
 }
 
 pub struct Transfers {
@@ -942,7 +957,7 @@ impl Transfers {
             fs::rename(stage.path.join("content"), &final_path).map_err(err)?;
             let files = local_refs(&final_path, &receipt.manifest)?;
             Ok(DownloadResult {
-                directory: final_path.to_string_lossy().into_owned(),
+                directory: display_path(&final_path),
                 files,
             })
         })
