@@ -1,17 +1,19 @@
 # LAN connection and history sync
 
-Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport; 0.1.7 adds Tailscale IPv4 address support. This document describes history synchronization; file bytes remain separate from the history exchange.
+Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport; 0.1.7 adds Tailscale IPv4 address support. Version 0.1.8 puts device settings and pairing instructions on a dedicated page inside the main panel. This document describes history synchronization; file bytes remain separate from the history exchange.
 
 ## Connect two computers
 
-1. Run a protocol-1 build of SuperClipboard on both computers. Open **Devices & sync** in each main panel.
-2. Enable LAN sharing, choose a device name, and save. The default TCP port is `45877`; UDP discovery uses `45878`. Allow the app through the firewall on the private network.
-3. On Computer A, check **This computer's address** and choose **Create pairing code**. Use its reachable LAN or Tailscale IPv4 address and port; automatic address suggestions can select a different interface.
-4. Paste the code on Computer B and choose **Connect with code**. An optional address override handles another interface or route.
-5. Approve B's request on A. On B, choose **Finish pairing**. Both sides now retain the other's device ID and public key.
-6. Choose **Sync now** on either computer. The exchange sends missing history in both directions. **Sync with paired devices on startup** runs once when the app starts; it does not continuously propagate new copies.
+1. Run a protocol-1 build of SuperClipboard on both computers. Open **Devices & sync** from the toolbar in each main panel.
+2. Under **This computer**, choose a device name, enable LAN sharing, and choose **Save LAN settings** on both computers. **Network settings** contains the port and startup-sync option. The default TCP port is `45877`; UDP discovery uses `45878`. Allow the app through the firewall on the private network.
+3. On Computer A, select **Create a code** under **Add a computer**, check **This computer's address**, and choose **Create pairing code**. Use its reachable LAN or Tailscale IPv4 address and port; automatic address suggestions can select a different interface. The code expires after five minutes.
+4. On Computer B, select **Use a code**, paste A's code, and choose **Connect with code**. **Use another address** exposes an optional override for another interface or route.
+5. Keep A's page open and approve B's request after checking its name and device key. On B, choose **Finish pairing**. Both sides now retain the other's device ID and public key.
+6. Under **Paired computers**, choose **Sync now** on either computer. The exchange sends missing history in both directions. **Sync with paired devices on startup** runs once when the app starts; it does not continuously propagate new copies.
 
-**Find nearby computers** is a convenience. Discovery results do not authorize a device; pairing still requires a code and approval. If discovery is blocked or its UDP port is occupied, pairing by code/address still works. Update a paired device's address when its IP changes; the stored public key remains the trust boundary. Removing a computer revokes future requests and is checked between encrypted payload chunks. It does not erase clips already received by that computer.
+**Connection help & nearby discovery** contains firewall/Tailscale guidance and **Find nearby computers**. Discovery results do not authorize a device; pairing still requires a code and approval. If discovery is blocked or its UDP port is occupied, pairing by code/address still works. Open a paired computer's **Connection details** to update its address when its IP changes; the stored public key remains the trust boundary. Removing a computer revokes future requests and is checked between encrypted payload chunks. It does not erase clips already received by that computer.
+
+**Back to clips** or Escape returns to the history with its filters and selection preserved; Ctrl+K returns to search. Returning to Devices & sync retains unfinished form values while the window stays open. The settings page scrolls within the main panel at small sizes.
 
 The browser edition explains that native LAN sharing is unavailable. LAN settings and device trust are separate from appearance/capture preferences. A failed listener or LAN initialization leaves the local library usable.
 
@@ -69,5 +71,7 @@ Limits are 100,000 advertised event revisions, 400,000 payload hashes, 32 MiB pe
 Rust tests exercise real encrypted TCP pairing and bidirectional sync between isolated stores, restart/startup sync, persisted keys, changed-key rejection, revocation, expired/wrong invitations, port conflicts, large multi-frame text, images and file references. Store tests cover repeated sync, concurrent pin convergence, local-only withdrawal/re-sharing, offline deletion after restart and archive import, retention, immutable content, corruption and payload reuse. Browser regressions cover opt-in settings, pairing approval, address changes, sync/removal, offline errors and local-library availability after a LAN error. Browser IPC mocks are UI evidence, not a second physical computer.
 
 The 0.1.7 address regression reproduced the old Tailscale rejection and now checks both edges of `100.64.0.0/10`, invitation encoding, retained local ranges, neighboring public-range rejection and zero ports. The UI suite exercises Tailscale invitation, override and saved-peer address entry. All 42 Rust, 21 TypeScript and 44 browser cases passed on Windows; the encrypted network fixtures use loopback and do not establish actual tailnet routing.
+
+The 0.1.8 UI cleanup passed all 49 browser cases, 21 TypeScript and 42 Rust tests on October 12. Device regressions cover the main-panel page, grouped port/startup settings, invitation-port updates, keyboard pairing tabs, live approval requests, preserved forms/history filters, disabled sync while sharing is off and narrow-page scrolling. Light/default and dark/minimum layouts were inspected; device IPC remains mocked in the browser fixtures.
 
 Physical LAN/firewall/VPN testing and macOS/Linux runtime validation remain necessary. Discovery broadcast behavior is network-dependent. File-content transfer is implemented in 0.1.6. There is no continuous sync, transfer resume, tombstone retirement, companion-browser connection, encryption at rest or LocalSend interoperability.

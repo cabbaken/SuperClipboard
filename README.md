@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.7-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.7.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.8-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.8.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.7-windows-x64/
-  SuperClipboard-0.1.7.exe
+SuperClipboard-0.1.8-windows-x64/
+  SuperClipboard-0.1.8.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -87,7 +87,9 @@ Content that exceeds a capture limit is rejected rather than deliberately trunca
 
 ## LAN connection and sync
 
-Open **Devices & sync** on both desktop computers and enable LAN sharing. On one computer, create a pairing code using its reachable LAN address. Paste it on the other computer, approve its request on the source, then choose **Finish pairing**. Choose **Sync now** on either computer for a two-way exchange. **Sync with paired devices on startup** runs once at launch; later copies need another sync.
+Open **Devices & sync** from the main-panel toolbar on both desktop computers. Under **This computer**, choose a name, enable LAN sharing, and choose **Save LAN settings**. Under **Add a computer**, select **Create a code** on one computer and **Use a code** on the other. Share the code, approve the request on the source, then choose **Finish pairing** on the receiver. Under **Paired computers**, choose **Sync now** on either computer for a two-way exchange.
+
+**Network settings** contains the port and startup-sync option. **Sync with paired devices on startup** runs once at launch; later copies need another sync. Peer address changes are under **Connection details**; firewall/Tailscale guidance and discovery are under **Connection help & nearby discovery**. **Back to clips** or Escape returns to your previous filters and selection.
 
 Connections are encrypted and tied to approved device keys. Nearby discovery does not grant trust. Use address entry when discovery is blocked, and update a paired device's address after its IP changes. Default ports are TCP `45877` and UDP `45878`; allow the app through the firewall on the private network. Sharing is disabled by default.
 
@@ -158,14 +160,14 @@ Build the release executable:
 .\scripts\dev.ps1 -Build
 ```
 
-This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.7`, the executable is `build/target/release/SuperClipboard-0.1.7.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
+This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.8`, the executable is `build/target/release/SuperClipboard-0.1.8.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.7` packages are preserved, so the next-release example uses `0.1.8`:
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.8` packages are preserved, so the next-release example uses `0.1.9`:
 
 ```powershell
-pnpm version:set 0.1.8
+pnpm version:set 0.1.9
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -175,10 +177,10 @@ pnpm version:set 0.1.8
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.8.exe
-build/releases/SuperClipboard-0.1.8-windows-x64/
-build/releases/SuperClipboard-0.1.8-windows-x64.zip
-build/releases/SuperClipboard-0.1.8-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.9.exe
+build/releases/SuperClipboard-0.1.9-windows-x64/
+build/releases/SuperClipboard-0.1.9-windows-x64.zip
+build/releases/SuperClipboard-0.1.9-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -294,6 +296,10 @@ October 11 on-demand transfer validation passed **21 TypeScript tests, 41 Rust t
 The **0.1.6 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `66efd89ad664854496e178a75e42cd51723c70d656dbc89ca9fd13dfd2ea9c6e`. All 18 pre-existing release program/archive/checksum files retained their hashes. The running 0.1.4 app/history was preserved.
 
 The **0.1.7 Tailscale correction** passed 42 Rust, 21 TypeScript and all 44 browser cases. The new regression reproduced the old rejection, then verified shared-range boundaries, rejection of neighboring public ranges and invitation encoding. The Windows release build and package checks passed, with four program-only entries and matching versions/x64 architecture/checksum; all 24 earlier release files retained their hashes. Browser address-entry checks use mocked IPC; actual tailnet routing, firewall/access rules and native paste remain unverified.
+
+The **0.1.8 interface cleanup** passed all 49 browser cases, 21 TypeScript tests and 42 Rust tests on October 12. Regressions reproduced the default preview overflow and single source-app row before the fixes. The final layout fits file actions at 1160×780 and 1160×748, with at least three complete source-app rows. Devices & sync tests cover grouped settings, pairing tabs/instructions, live approval, address/port changes, preserved forms/history filters, keyboard focus and 740×560 scrolling without horizontal overflow. Light/default and dark/minimum layouts were inspected. Device tests mock native IPC; packaged native/DPI acceptance remains unverified.
+
+The **0.1.8 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and a matching SHA-256 checksum. All 30 previous release program/archive/checksum files retained their hashes. Running apps, history and the OS clipboard were preserved.
 
 ## Browser behavior
 
