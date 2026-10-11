@@ -47,8 +47,11 @@ Open Devices & sync from the main-panel toolbar on both computers. Under This
 computer, enable optional LAN sharing and choose Save LAN settings. Under Add a
 computer, choose Create a code on one computer and Use a code on the other.
 Approve the request on the source, then choose Finish pairing on the receiver.
-Under Paired computers, Sync now exchanges history in both directions. Network
-settings contains the port and startup-sync option. Connection details contains
+New copies sync automatically to approved computers while LAN sharing is on.
+Pin/local-only changes and shared deletions also sync; offline peers retry.
+Both computers need 0.1.9 or later for automatic sending in both directions.
+Under Paired computers, Sync now checks for missed history. Network settings
+contains the port and initial startup catch-up option. Connection details contains
 each paired computer's address. Connection help & nearby discovery has setup
 guidance. Back to clips or Escape returns to your history filters and selection.
 Text/images and file references are shared. Copy a remote file/folder clip to
