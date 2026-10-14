@@ -135,7 +135,7 @@ October 14 group validation: all 65 Rust tests (51 library + 7 store + 7 sync), 
 
 October 14 group release: production frontend and Windows GNU release build passed, with the known nonfatal resource-manifest warning. Version 0.1.11 has matching executable FileVersion/ProductVersion and x64 architecture; executable is 8,380,928 bytes. ZIP is 3,739,216 bytes, SHA-256 `576eed0b9c8d93666938a46816e6820c8e10fbf492aa8e0c37518be7c4c0a3f8`. Its four program-only entries match the release directory. All 48 pre-existing 0.1.3–0.1.10 program/archive/checksum files retained their hashes. Package evidence: `build/qa/verify-relay-devices-release.ps1`, `relay-devices-release-baseline.json` and `relay-devices-release-verified.json`. Implementation/UI/build commits: `757452f`, `7787032`, `b7962ed`. Packaged native QA was not launched.
 
-October 14 re-pair investigation: all 66 Rust tests (52 library + 7 store + 7 sync) passed after adding `b4e1463`. The encrypted regression verifies uncached Copy before removal, the exact missing-origin-peer error while removed, uncached Copy after explicit same-identity re-pair, and Copy/Download after reopening both stores with persisted IDs/keys. Each attempt uses a fresh cache. Only a test changed; application code and the packaged 0.1.11 release remain unchanged. No frontend suites, release build, production data or OS clipboard were used in this investigation. The user's reported failure is still awaiting identity/pairing details.
+October 14 re-pair investigation: all 66 Rust tests (52 library + 7 store + 7 sync) passed after adding `b4e1463`. The encrypted regression verifies uncached Copy before removal, the exact missing-origin-peer error while removed, uncached Copy after explicit same-identity re-pair, and Copy/Download after reopening both stores with persisted IDs/keys. Each attempt uses a fresh cache. Only a test changed; application code and the packaged 0.1.11 release remain unchanged. No frontend suites, release build, production data or OS clipboard were used in this investigation. The user then confirmed the failure is on the source computer itself after using a new folder or importing history; old clip origins do not become local to its new installation ID.
 
 ### Environment and Constraints
 
@@ -166,16 +166,16 @@ Transfers use bounded streaming buffers and SHA-256 checks, with in-memory manif
 
 ## Problems
 
-### Old remote file clips failed after removing and re-adding a computer
+### Imported file clips lost local ownership in a new data folder
 
-- **Status:** investigating
-- **Observed:** The user reports old file clips failing after a source computer is removed and added again, although the files remain on that computer. Exact error: "The original source device is not paired. Pair it and sync before downloading."
+- **Status:** unresolved; cause identified, runtime recovery pending
+- **Observed:** Old file clips fail on the source computer itself after it is removed and added again, although its files remain. The user confirmed using a new folder or importing history. Exact error: "The original source device is not paired. Pair it and sync before downloading."
 - **Investigation:** `Lan::with_files` raises this error before connecting, when no saved peer ID matches the clip's immutable `origin_device`. Same-installation direct re-pair preserves the ID/key and restores uncached Copy/Download in the encrypted regression, including after store reopen. Group gossip does not delete saved peers.
-- **Root cause:** Unconfirmed. Candidates are a new data folder/device ID (archive import preserves old clip origins but excludes local identity), or rejoining through another group member while the receiving computer still blocks the original source locally.
-- **Resolution:** No application change yet. Completed explicit pairing on the receiving computer restores a locally removed same-ID source. Preserve the original `data/history.sqlite3` to retain identity; a new installation can create a valid new-origin clip by copying the file again. Do not reassign old origins by computer name or IP.
+- **Root cause:** A fresh data folder creates a new `Store.device`; archive import preserves old immutable clip origins and excludes installation identity. `desktop::copy_block` therefore routes these formerly local file clips to remote transfer, which cannot find their old origin in the paired list. A computer name or the presence of the same local path does not restore ownership.
+- **Resolution:** No application change yet. After quitting, use the original complete `data/` folder with the updated executable to retain identity; preserve any newly created history before switching folders. Alternatively, copy the original file/folder again in File Explorer with capture enabled to create a current local-origin clip. Copying the old history block does not reclaim it. Explicit imported-file ownership recovery is not implemented; do not reassign old origins by computer name or IP.
 - **Result:** All 66 Rust tests passed; regression committed as `b4e1463`. No production history, clipboard or release artifacts changed.
-- **Remaining:** Confirm whether the source is listed on the receiving computer, whether re-pair was direct or through another member, and whether the original data folder was preserved; compare the failing clip's origin ID with the current source/peer IDs if needed.
-- **Blocked by:** User runtime identity/pairing details.
+- **Remaining:** User runtime confirmation after preserving the original data folder or copying the files again. Consider actionable migration diagnostics and an explicit local-file recovery flow if requested.
+- **Blocked by:** None for diagnosis; automatic ownership recovery is outside the implemented archive workflow.
 
 ### Relayed computers were absent from Paired computers
 
