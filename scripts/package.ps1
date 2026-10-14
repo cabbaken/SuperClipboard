@@ -52,6 +52,11 @@ Approve the request on the source, then choose Finish pairing on the receiver.
 New copies sync automatically to approved computers while LAN sharing is on.
 Pin/local-only changes and shared deletions also sync; offline peers retry.
 Both computers need 0.1.9 or later for automatic sending in both directions.
+Pairing joins a shared sync group. Approved computers introduce their other group
+members automatically, so A-B and B-C also pairs A-C. Update all computers to
+0.1.11 or later for group introductions. Members support direct sync and file
+transfer when reachable. Remove stops sharing on this computer and blocks later
+automatic introductions here; pair explicitly again to restore approval.
 Under Paired computers, Sync now checks for missed history. Network settings
 contains the port and initial startup catch-up option. Connection details contains
 each paired computer's address. Connection help & nearby discovery has setup
