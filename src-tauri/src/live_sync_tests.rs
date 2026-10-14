@@ -393,6 +393,98 @@ fn group_introductions_enable_direct_history_and_file_copy_with_gateway_offline(
 }
 
 #[test]
+fn old_uncached_file_clip_works_after_same_identity_removal_repair_and_store_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = device(dir.path(), "receiver", false);
+    let c = device(dir.path(), "source", false);
+    tests::pair(&a, &c);
+    let source = dir.path().join("old-file.txt");
+    let bytes = b"the original source still owns this file";
+    std::fs::write(&source, bytes).unwrap();
+    let mut clip = input("old remote file clip");
+    clip.files = Some(vec![FileRef {
+        path: source.to_string_lossy().into_owned(),
+        name: "old-file.txt".into(),
+        directory: false,
+        size: Some(bytes.len() as u64),
+        modified: None,
+    }]);
+    c.store.capture(clip).unwrap();
+    a.sync_peer(&c.store.device).unwrap();
+    let original = page(&a, "old remote file clip").blocks.remove(0);
+    let source_id = c.store.device.clone();
+    let receiver_id = a.store.device.clone();
+    let source_key = c.identity.public.clone();
+    let receiver_key = a.identity.public.clone();
+    assert_eq!(original.origin_device, source_id);
+
+    let copy = |receiver: &Device, cache_name: &str| -> Result<Vec<FileRef>> {
+        // Each attempt has a fresh cache, so a successful result proves a real
+        // encrypted request to the source instead of offline cache reuse.
+        let transfers = crate::transfer::Transfers::new(
+            receiver.store.clone(),
+            Ok(receiver.0.clone()),
+            dir.path().join(cache_name),
+            |_| {},
+        );
+        let mut copied = vec![];
+        transfers.copy(&original.id, &uuid::Uuid::new_v4().to_string(), |files| {
+            copied = files;
+            Ok(())
+        })?;
+        Ok(copied)
+    };
+    assert_eq!(
+        std::fs::read(&copy(&a, "cache-before").unwrap()[0].path).unwrap(),
+        bytes
+    );
+    a.forget(&source_id).unwrap();
+    assert_eq!(
+        copy(&a, "cache-removed").unwrap_err(),
+        "The original source device is not paired. Pair it and sync before downloading."
+    );
+    tests::pair(&a, &c);
+    assert_eq!(
+        std::fs::read(&copy(&a, "cache-repaired").unwrap()[0].path).unwrap(),
+        bytes
+    );
+    assert_eq!(
+        a.store.block(&original.id).unwrap().origin_device,
+        source_id
+    );
+
+    a.stop().unwrap();
+    c.stop().unwrap();
+    thread::sleep(Duration::from_millis(30));
+    let receiver =
+        Device(Lan::create(Arc::new(Store::open(&a.store.path).unwrap()), || {}, false).unwrap());
+    let source =
+        Device(Lan::create(Arc::new(Store::open(&c.store.path).unwrap()), || {}, false).unwrap());
+    assert_eq!(receiver.store.device, receiver_id);
+    assert_eq!(source.store.device, source_id);
+    assert_eq!(receiver.identity.public, receiver_key);
+    assert_eq!(source.identity.public, source_key);
+    receiver.start().unwrap();
+    source.start().unwrap();
+    assert_eq!(
+        std::fs::read(&copy(&receiver, "cache-restarted").unwrap()[0].path).unwrap(),
+        bytes
+    );
+    let downloads = dir.path().join("downloads");
+    std::fs::create_dir(&downloads).unwrap();
+    let transfers = crate::transfer::Transfers::new(
+        receiver.store.clone(),
+        Ok(receiver.0.clone()),
+        dir.path().join("download-cache"),
+        |_| {},
+    );
+    let downloaded = transfers
+        .download(&original.id, &downloads, &uuid::Uuid::new_v4().to_string())
+        .unwrap();
+    assert_eq!(std::fs::read(&downloaded.files[0].path).unwrap(), bytes);
+}
+
+#[test]
 fn startup_group_discovery_and_renames_do_not_share_retained_history() {
     let dir = tempfile::tempdir().unwrap();
     let a = device(dir.path(), "a", false);
