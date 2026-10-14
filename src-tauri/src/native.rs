@@ -374,7 +374,7 @@ fn publish(
         ));
     } else {
         if !block.files.is_empty() {
-            if block.origin_device != store.device && received.is_none() {
+            if !store.owns_files(&block)? && received.is_none() {
                 return Err("Remote files must complete their transfer before copying.".into());
             }
             let local_files = received.as_ref().unwrap_or(&block.files);

@@ -207,7 +207,7 @@ impl Store {
             fs::create_dir_all(parent).map_err(err)?;
         }
         let exists = path.exists();
-        let conn = Connection::open(path).map_err(err)?;
+        let mut conn = Connection::open(path).map_err(err)?;
         if exists {
             check_format(&conn)?;
         }
@@ -216,6 +216,9 @@ impl Store {
             "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000;",
         )
         .map_err(err)?;
+        if let Err(error) = crate::recovery::apply_pending(&mut conn) {
+            crate::recovery::failed_pending(&mut conn, &error)?;
+        }
         let device: String = conn
             .query_row("SELECT value FROM meta WHERE key='device'", [], |r| {
                 r.get(0)
@@ -235,6 +238,9 @@ impl Store {
         self.conn
             .lock()
             .map_err(|_| "History database lock is unavailable.".into())
+    }
+    pub fn owns_files(&self, block: &Block) -> Result<bool> {
+        crate::recovery::owns(self, block)
     }
     pub fn settings(&self) -> Result<Settings> {
         settings(&*self.lock()?)

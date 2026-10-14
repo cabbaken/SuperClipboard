@@ -14,6 +14,7 @@ mod native;
 mod panel_layout;
 #[cfg(any(feature = "desktop", all(test, windows)))]
 mod publication;
+pub mod recovery;
 pub mod store;
 pub mod sync;
 pub mod transfer;

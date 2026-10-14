@@ -31,6 +31,106 @@ async fn lan_status(state: State<'_, Backend>) -> Result<LanStatus> {
     blocking(move || lan.status()).await
 }
 #[tauri::command]
+async fn recovery_preview_identity(
+    state: State<'_, Backend>,
+    path: String,
+) -> Result<crate::recovery::IdentityPreview> {
+    let store = state.store.clone();
+    blocking(move || crate::recovery::preview_identity(&store, &PathBuf::from(path))).await
+}
+#[tauri::command]
+async fn recovery_stage_identity(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    path: String,
+    id: String,
+    public_key: String,
+) -> Result<()> {
+    let store = state.store.clone();
+    blocking(move || {
+        crate::recovery::stage_identity(&store, &PathBuf::from(path), &id, &public_key)
+    })
+    .await?;
+    let _ = app.emit("lan-changed", ());
+    Ok(())
+}
+#[tauri::command]
+async fn recovery_cancel_identity(app: tauri::AppHandle, state: State<'_, Backend>) -> Result<()> {
+    crate::recovery::cancel_identity(&state.store)?;
+    let _ = app.emit("lan-changed", ());
+    Ok(())
+}
+#[tauri::command]
+async fn recovery_restart(app: tauri::AppHandle, state: State<'_, Backend>) -> Result<()> {
+    if !crate::recovery::status(&state.store)?.restart_required {
+        return Err("No identity recovery is awaiting restart.".into());
+    }
+    app.restart()
+}
+#[tauri::command]
+async fn recovery_preview_files(
+    state: State<'_, Backend>,
+    origin: String,
+    offset: usize,
+) -> Result<crate::recovery::FilePreview> {
+    let store = state.store.clone();
+    blocking(move || crate::recovery::preview_file_page(&store, &origin, offset)).await
+}
+#[tauri::command]
+async fn recovery_files(
+    state: State<'_, Backend>,
+    origin: String,
+    selected: Vec<String>,
+    fingerprint: String,
+    offset: usize,
+) -> Result<crate::recovery::Offer> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.recover_files(&origin, &selected, &fingerprint, offset)).await
+}
+#[tauri::command]
+async fn recovery_stop_claim(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    origin: String,
+) -> Result<()> {
+    crate::recovery::stop_claim(&state.store, &origin)?;
+    let _ = app.emit("lan-changed", ());
+    Ok(())
+}
+#[tauri::command]
+async fn recovery_approve(
+    state: State<'_, Backend>,
+    source: String,
+    key: String,
+    origin: String,
+    version: String,
+) -> Result<()> {
+    let lan = state.lan.clone()?;
+    blocking(move || lan.approve_recovery(&source, &key, &origin, &version)).await
+}
+#[tauri::command]
+async fn recovery_reject(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    source: String,
+    origin: String,
+    version: String,
+) -> Result<()> {
+    crate::recovery::reject(&state.store, &source, &origin, &version)?;
+    let _ = app.emit("lan-changed", ());
+    Ok(())
+}
+#[tauri::command]
+async fn recovery_remove_route(
+    app: tauri::AppHandle,
+    state: State<'_, Backend>,
+    origin: String,
+) -> Result<()> {
+    crate::recovery::remove_route(&state.store, &origin)?;
+    let _ = app.emit("lan-changed", ());
+    Ok(())
+}
+#[tauri::command]
 async fn lan_configure(state: State<'_, Backend>, config: LanConfig) -> Result<()> {
     let lan = state.lan.clone()?;
     blocking(move || lan.configure(config)).await
@@ -226,7 +326,7 @@ async fn copy_block(
     let transfers = state.transfers.clone();
     blocking(move || {
         let block = store.block(&id)?;
-        if !plain && !path && !block.files.is_empty() && block.origin_device != store.device {
+        if !plain && !path && !block.files.is_empty() && !store.owns_files(&block)? {
             let job = job.unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
             transfers.copy(&id, &job, |files| {
                 native.copy(id.clone(), false, false, Some(files))
@@ -478,6 +578,16 @@ pub fn run() {
             open_main_panel,
             open_side_panel,
             lan_status,
+            recovery_preview_identity,
+            recovery_stage_identity,
+            recovery_cancel_identity,
+            recovery_restart,
+            recovery_preview_files,
+            recovery_files,
+            recovery_stop_claim,
+            recovery_approve,
+            recovery_reject,
+            recovery_remove_route,
             lan_configure,
             lan_discover,
             lan_invite,

@@ -116,6 +116,7 @@ pub struct DownloadResult {
 #[serde(rename_all = "camelCase")]
 pub struct FileStatus {
     pub cached: bool,
+    pub local: bool,
     pub message: String,
 }
 
@@ -287,14 +288,42 @@ fn source_path(manifest: &Manifest, entry: &Entry) -> PathBuf {
     }
     path
 }
+pub(crate) fn check_recovery_files(block: &Block) -> Result<()> {
+    if block.files.is_empty() || block.files.len() > 256 {
+        return Err("Choose a clip with at most 256 file/folder roots.".into());
+    }
+    root_names(&block.files)?;
+    for root in &block.files {
+        let meta = checked_path(Path::new(&root.path))?;
+        if meta.is_dir() != root.directory
+            || (!root.directory && root.size.is_some_and(|n| n != meta.len()))
+            || root.modified.is_some_and(|n| Some(n) != modified(&meta))
+        {
+            return Err(format!(
+                "Changed: {}. Copy it again in File Explorer.",
+                root.name
+            ));
+        }
+    }
+    Ok(())
+}
 fn make_manifest(
     store: &Store,
     id: &str,
     check: &impl Fn() -> Result<()>,
 ) -> Result<(Block, Manifest)> {
+    build_manifest(store, id, check, true)
+}
+fn build_manifest(
+    store: &Store,
+    id: &str,
+    check: &impl Fn() -> Result<()>,
+    shared: bool,
+) -> Result<(Block, Manifest)> {
     check()?;
     let block = store.block(id)?;
-    if block.origin_device != store.device || !store.share_allowed(id)? || block.files.is_empty() {
+    if !store.owns_files(&block)? || (shared && !store.share_allowed(id)?) || block.files.is_empty()
+    {
         return Err("This clip is not an available shared file on the source device.".into());
     }
     if block.files.len() > 256 {
@@ -304,7 +333,7 @@ fn make_manifest(
     let mut manifest = Manifest {
         version: 1,
         id: id.into(),
-        origin: store.device.clone(),
+        origin: block.origin_device.clone(),
         roots: block.files.clone(),
         entries: vec![],
         total: 0,
@@ -323,7 +352,7 @@ fn make_manifest(
         }
         walk(&path, i, vec![], &mut manifest, &|| {
             check()?;
-            if store.share_allowed(id)? {
+            if !shared || store.share_allowed(id)? {
                 Ok(())
             } else {
                 Err("Clip is no longer available for sharing.".into())
@@ -384,6 +413,7 @@ fn walk(
 }
 
 pub(crate) fn serve(store: &Store, channel: &mut Channel) -> Result<()> {
+    channel.file_source = true;
     let request: Request = channel.read_json()?;
     channel.sharing = Some(request.id.clone());
     let (_, manifest) = make_manifest(store, &request.id, &|| channel.check())?;
@@ -787,6 +817,13 @@ impl Transfers {
     }
     pub fn status(&self, id: &str) -> Result<FileStatus> {
         let block = self.store.block(id)?;
+        if self.store.owns_files(&block)? {
+            return Ok(FileStatus {
+                cached: false,
+                local: true,
+                message: "Available on this computer · checked when used".into(),
+            });
+        }
         let path = self.cache.join(key(&block)?).join("receipt.json");
         // This is a hint, not permission to publish: full integrity is checked on use.
         let cached = read_json::<Receipt>(&path)
@@ -794,6 +831,7 @@ impl Transfers {
             .is_some_and(|r| validate(&r.manifest, &block).is_ok());
         Ok(FileStatus {
             cached,
+            local: false,
             message: if cached {
                 "Cached locally · verified when used"
             } else {
@@ -933,7 +971,9 @@ impl Transfers {
         self.run(&block, job, |control| {
             self.cleanup_parts(&destination)?;
             let stage = Stage::new(&destination, &self.store.device)?;
-            let receipt = if let Some(receipt) = self.cached(&block, control, job).unwrap_or(None) {
+            let receipt = if self.store.owns_files(&block)? {
+                self.receive_local(&block, &stage, control, job)?
+            } else if let Some(receipt) = self.cached(&block, control, job).unwrap_or(None) {
                 let names = validate(&receipt.manifest, &block)?;
                 copy_cached(
                     &self.cache.join(key(&block)?).join("content"),
@@ -960,6 +1000,82 @@ impl Transfers {
                 directory: display_path(&final_path),
                 files,
             })
+        })
+    }
+    fn receive_local(
+        &self,
+        block: &Block,
+        stage: &Stage,
+        control: &Control,
+        job: &str,
+    ) -> Result<Receipt> {
+        let check = || {
+            control.check()?;
+            if !self.store.owns_files(block)? {
+                return Err("Recovered files are no longer available for this operation.".into());
+            }
+            Ok(())
+        };
+        let (_, manifest) = build_manifest(&self.store, &block.id, &check, false)?;
+        let names = validate(&manifest, block)?;
+        let mut hashes = vec![];
+        let mut received = 0;
+        for entry in &manifest.entries {
+            check()?;
+            let target = stage.path.join("content").join(relative(entry, &names));
+            checked_path(target.parent().ok_or("Invalid destination path.")?)?;
+            if entry.directory {
+                fs::create_dir(&target).map_err(err)?;
+                hashes.push(String::new());
+                continue;
+            }
+            let source = source_path(&manifest, entry);
+            checked_path(&source)?;
+            let mut input = File::open(&source).map_err(err)?;
+            let mut output = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&target)
+                .map_err(err)?;
+            let mut hash = Sha256::new();
+            let mut length = 0;
+            let mut buffer = vec![0; CHUNK];
+            loop {
+                check()?;
+                let n = input.read(&mut buffer).map_err(err)?;
+                if n == 0 {
+                    break;
+                }
+                length += n as u64;
+                if length > entry.size {
+                    return Err("Source changed during Download.".into());
+                }
+                output.write_all(&buffer[..n]).map_err(err)?;
+                hash.update(&buffer[..n]);
+                received += n as u64;
+                self.report(
+                    block,
+                    job,
+                    "saving",
+                    received,
+                    manifest.total,
+                    &target.file_name().unwrap_or_default().to_string_lossy(),
+                );
+            }
+            if length != entry.size {
+                return Err("Source changed during Download.".into());
+            }
+            output.sync_all().map_err(err)?;
+            hashes.push(format!("{:x}", hash.finalize()));
+        }
+        let (_, after) = build_manifest(&self.store, &block.id, &check, false)?;
+        if serde_json::to_vec(&manifest).map_err(err)? != serde_json::to_vec(&after).map_err(err)? {
+            return Err("Source changed during Download. Copy it again and retry.".into());
+        }
+        Ok(Receipt {
+            manifest,
+            hashes,
+            used: now(),
         })
     }
 }

@@ -74,6 +74,7 @@ pub struct Status {
     pub pending: Vec<Pending>,
     pub running: bool,
     pub message: String,
+    pub recovery: crate::recovery::Status,
 }
 #[derive(Clone, Serialize, Deserialize)]
 struct Identity {
@@ -108,6 +109,8 @@ struct Snapshot {
     inventory: Inventory,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     members: Option<Vec<Member>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    recoveries: Option<Vec<crate::recovery::Offer>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -288,6 +291,11 @@ impl Lan {
         blocked.retain(|id| id != &peer.id);
         self.store.lan_set("blocked", &blocked)?;
         self.store.lan_set("peers", &peers)?;
+        // Explicitly re-pairing an original identity supersedes a previously
+        // approved replacement route for that same origin.
+        if crate::recovery::route(&self.store, &peer.id)?.is_some() {
+            crate::recovery::remove_route(&self.store, &peer.id)?;
+        }
         if changed {
             self.store.changes.group_changed();
         }
@@ -337,6 +345,7 @@ impl Lan {
                 self.store.sync_snapshot()?
             },
             members: Some(members),
+            recoveries: Some(crate::recovery::offers(&self.store)?),
         })
     }
     fn validate_members(&self, source: &Peer, members: Option<&[Member]>) -> Result<()> {
@@ -390,7 +399,43 @@ impl Lan {
             pending: pending.values().cloned().collect(),
             running: self.runtime.lock().map_err(err)?.is_some(),
             message: self.message.lock().map_err(err)?.clone(),
+            recovery: crate::recovery::status(&self.store)?,
         })
+    }
+    fn receive_recoveries(
+        &self,
+        source: &Peer,
+        offers: Option<&[crate::recovery::Offer]>,
+    ) -> Result<()> {
+        let _group = self.group.lock().map_err(err)?;
+        self.authorized(&source.id, &source.public_key)?;
+        crate::recovery::receive(&self.store, source, offers)
+    }
+    pub fn approve_recovery(
+        &self,
+        source: &str,
+        key: &str,
+        origin: &str,
+        version: &str,
+    ) -> Result<()> {
+        let _group = self.group.lock().map_err(err)?;
+        self.authorized(source, key)?;
+        crate::recovery::approve(&self.store, source, key, origin, version)?;
+        (self.notify)();
+        Ok(())
+    }
+    pub fn recover_files(
+        &self,
+        origin: &str,
+        selected: &[String],
+        fingerprint: &str,
+        offset: usize,
+    ) -> Result<crate::recovery::Offer> {
+        let _group = self.group.lock().map_err(err)?;
+        let offer =
+            crate::recovery::recover_files(&self.store, origin, selected, fingerprint, offset)?;
+        (self.notify)();
+        Ok(offer)
     }
     pub fn configure(self: &Arc<Self>, config: Config) -> Result<()> {
         let _configuration = self.configuration.lock().map_err(err)?;
@@ -662,6 +707,7 @@ impl Lan {
             return Err("Choose a paired computer to remove.".into());
         }
         let _group = self.group.lock().map_err(err)?;
+        crate::recovery::forget(&self.store, id)?;
         let mut blocked: Vec<String> = self.store.lan_get("blocked")?.unwrap_or_default();
         if !blocked.iter().any(|blocked| blocked == id) {
             blocked.push(id.into());
@@ -800,6 +846,7 @@ impl Lan {
         let Snapshot {
             inventory: remote,
             members,
+            recoveries,
         } = channel.read_json()?;
         sync::validate_snapshot(&remote)?;
         self.validate_members(&peer, members.as_deref())?;
@@ -836,6 +883,7 @@ impl Lan {
             peer.name = member.name.clone();
         }
         self.receive_members(&peer, members.as_deref())?;
+        self.receive_recoveries(&peer, recoveries.as_deref())?;
         self.refresh_peer(peer)?;
         channel.send_json(&Answer {
             value: Some(received),
@@ -891,6 +939,7 @@ impl Lan {
             let Snapshot {
                 inventory: remote,
                 members,
+                recoveries,
             } = channel.answer()?;
             sync::validate_snapshot(&remote)?;
             self.validate_members(&peer, members.as_deref())?;
@@ -928,6 +977,7 @@ impl Lan {
                 peer.name = member.name.clone();
             }
             self.receive_members(&peer, members.as_deref())?;
+            self.receive_recoveries(&peer, recoveries.as_deref())?;
             Ok(SyncResult { received, sent })
         })();
         if alive
@@ -979,10 +1029,15 @@ impl Lan {
             .operation
             .try_lock()
             .map_err(|_| "Another sync or transfer is running. Try again shortly.")?;
+        let recovery = crate::recovery::route(&self.store, &block.origin_device)?;
+        let source = recovery
+            .as_ref()
+            .map(|r| r.source.as_str())
+            .unwrap_or(&block.origin_device);
         let peer = self
             .peers()?
             .into_iter()
-            .find(|p| p.id == block.origin_device)
+            .find(|p| p.id == source && recovery.as_ref().is_none_or(|r| r.key == p.public_key))
             .ok_or(
                 "The original source device is not paired. Pair it and sync before downloading.",
             )?;
@@ -994,6 +1049,7 @@ impl Lan {
         )?;
         channel.control = Some(control.clone());
         channel.authorization = Some((self.store.clone(), peer.id, channel.key.clone()));
+        channel.recovery = recovery;
         channel.send_json(&self.hello("files", String::new()))?;
         action(&mut channel)
     }
@@ -1004,7 +1060,9 @@ pub(crate) struct Channel {
     transport: snow::TransportState,
     key: String,
     authorization: Option<(Arc<Store>, String, String)>,
+    recovery: Option<crate::recovery::Route>,
     pub(crate) sharing: Option<String>,
+    pub(crate) file_source: bool,
     control: Option<Control>,
     alive: Option<Arc<AtomicBool>>,
 }
@@ -1101,7 +1159,9 @@ impl Channel {
             transport: noise.into_transport_mode().map_err(err)?,
             key,
             authorization: None,
+            recovery: None,
             sharing: None,
+            file_source: false,
             control: None,
             alive: None,
         })
@@ -1127,8 +1187,20 @@ impl Channel {
             {
                 return Err("LAN sharing was disabled or device approval was removed.".into());
             }
+            if let Some(route) = &self.recovery {
+                if crate::recovery::route(store, &route.origin)?.is_none_or(|r| {
+                    r.source != route.source || r.key != route.key || r.version != route.version
+                }) {
+                    return Err(
+                        "Device recovery approval was removed. Review the replacement again."
+                            .into(),
+                    );
+                }
+            }
             if let Some(id) = &self.sharing {
-                if !store.share_allowed(id)? {
+                if !store.share_allowed(id)?
+                    || (self.file_source && !store.owns_files(&store.block(id)?)?)
+                {
                     return Err("Clip is no longer available for sharing.".into());
                 }
             }
