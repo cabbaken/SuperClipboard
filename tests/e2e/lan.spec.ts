@@ -16,6 +16,17 @@ async function desktop(page: Page, failStatus = false) {
           case 'history_stats': return { total: state.blocks.length, pinned: 0, text: state.blocks.length, image: 0, files: 0, bytes: 0, sources: [] };
           case 'capture_status': return 'Test desktop bridge';
           case 'lan_status': if (failStatus) throw 'LAN device identity is damaged'; for (const member of state.groupPeers) { if (!state.blocked.includes(member.id) && !state.status.peers.some(peer => peer.id === member.id)) state.status.peers.push(structuredClone(member)); } return structuredClone(state.status);
+          case 'plugin:dialog|open': return (state as any).databasePath ?? null;
+          case 'recovery_preview_identity': return { id: 'old-identity', publicKey: 'cd'.repeat(32), matchingClips: 2 };
+          case 'recovery_stage_identity': (state.status as any).recovery.restartRequired = true; return;
+          case 'recovery_cancel_identity': (state.status as any).recovery.restartRequired = false; return;
+          case 'recovery_restart': return;
+          case 'recovery_preview_files': return structuredClone((state as any).filePages?.[args.offset] || (state as any).filePreview);
+          case 'recovery_files': if ((state as any).recoveryError) throw (state as any).recoveryError; (state.status as any).recovery.claims = [{ origin: args.origin, version: 'review-1', count: args.selected.length }]; return (state.status as any).recovery.claims[0];
+          case 'recovery_stop_claim': (state.status as any).recovery.claims = []; return;
+          case 'recovery_approve': if ((state as any).recoveryError) throw (state as any).recoveryError; (state.status as any).recovery.requests = []; (state.status as any).recovery.routes = [{ origin: args.origin, source: args.source, key: args.key, version: args.version }]; state.status.peers = state.status.peers.filter(p => p.id !== args.origin); return;
+          case 'recovery_reject': (state.status as any).recovery.requests = []; return;
+          case 'recovery_remove_route': (state.status as any).recovery.routes = []; return;
           case 'lan_configure': state.status.config = args.config; state.status.running = args.config.enabled; return;
           case 'lan_invite': return 'scpair1:test-code';
           case 'lan_pair': if (state.pendingPair) return { paired: false, name: 'Laptop', id: 'peer' }; state.status.peers = [peer]; return { paired: true, name: 'Laptop', id: 'peer' };
@@ -75,6 +86,117 @@ test('inbound approval binds the displayed device key and discovery never approv
 });
 test('browser edition explains the native LAN requirement', async ({ page }) => {
   await page.goto('/'); await page.getByRole('button', { name: 'Devices & sync', exact: true }).click(); await expect(page.getByText('LAN sharing is available in the desktop app.', { exact: false })).toBeVisible(); await expect(page.getByRole('button', { name: 'Save LAN settings' })).toHaveCount(0);
+});
+
+async function recoveryState(page: Page) {
+  await page.evaluate(() => {
+    const state = (window as any).__lan;
+    state.status.recovery = { candidates: [{ origin: 'old-identity', count: 2 }], claims: [], requests: [], routes: [], restartRequired: false };
+    state.databasePath = '/original/data/history.sqlite3';
+    state.filePreview = { origin: 'old-identity', available: 1, unavailable: 1, examples: ['C:\\Files\\original.txt'], problems: ['Changed: other.txt. Copy it again in File Explorer.'], fingerprint: 'reviewed-files', total: 2, offset: 0, clips: [{ id: 'original-clip', paths: ['C:\\Files\\original.txt'], error: null }, { id: 'changed-clip', paths: ['C:\\Files\\other.txt'], error: 'Changed: other.txt. Copy it again in File Explorer.' }] };
+    state.emit('lan-changed');
+  });
+  await page.getByText('Recover this device', { exact: true }).click();
+}
+
+test('identity recovery previews the original key and requires closed-instance confirmation before staging', async ({ page }) => {
+  await desktop(page); await recoveryState(page);
+  await page.getByRole('button', { name: 'Choose original database' }).focus(); await page.keyboard.press('Enter');
+  const preview = page.getByRole('region', { name: 'Original identity preview' });
+  await expect(preview).toContainText('old-identity'); await expect(preview).toContainText('cd'.repeat(32));
+  await expect(page.getByRole('button', { name: 'Prepare identity recovery' })).toBeDisabled();
+  expect(await calls(page, 'recovery_stage_identity')).toHaveLength(0);
+  await page.getByLabel('The original installation is closed and will stay closed.').check();
+  await page.getByRole('button', { name: 'Prepare identity recovery' }).click();
+  expect((await calls(page, 'recovery_stage_identity'))[0].args).toEqual({ path: '/original/data/history.sqlite3', id: 'old-identity', publicKey: 'cd'.repeat(32) });
+  await expect(page.getByRole('region', { name: 'Recovery awaiting restart' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Restart to recover identity' })).toBeVisible();
+  await page.getByRole('button', { name: 'Cancel identity recovery' }).click();
+  expect(await calls(page, 'recovery_cancel_identity')).toHaveLength(1);
+  expect(await calls(page, 'import_archive')).toHaveLength(0); expect(await calls(page, 'copy_block')).toHaveLength(0);
+  await page.getByRole('button', { name: 'Choose original database' }).click();
+  await page.getByLabel('The original installation is closed and will stay closed.').check(); await page.getByRole('button', { name: 'Prepare identity recovery' }).click();
+  await page.getByRole('button', { name: 'Restart to recover identity' }).click(); expect(await calls(page, 'recovery_restart')).toHaveLength(1);
+});
+
+test('cancelled database selection makes no recovery request', async ({ page }) => {
+  await desktop(page); await recoveryState(page); await page.evaluate(() => { (window as any).__lan.databasePath = null; });
+  await page.getByRole('button', { name: 'Choose original database' }).click();
+  expect(await calls(page, 'recovery_preview_identity')).toHaveLength(0); expect(await calls(page, 'recovery_stage_identity')).toHaveLength(0);
+  await expect(page.getByRole('region', { name: 'Original identity preview' })).toHaveCount(0);
+});
+
+test('replacement recovery reviews local file scope and keeps failed previews reviewable', async ({ page }) => {
+  await desktop(page); await recoveryState(page); await page.getByLabel('Old device ID', { exact: true }).selectOption('old-identity');
+  await page.getByRole('button', { name: 'Review local files' }).click();
+  await expect(page.getByRole('region', { name: 'Local file recovery preview' })).toContainText('1 available file clip · 1 unavailable');
+  await expect(page.getByRole('button', { name: 'Recover reviewed files' })).toBeDisabled();
+  await page.getByLabel("I recognize this old identity and these are this computer's original files.").check();
+  await expect(page.getByRole('button', { name: 'Recover reviewed files' })).toBeDisabled();
+  await expect(page.getByLabel('Select file clip C:\\Files\\other.txt')).toBeDisabled();
+  await page.getByLabel('Select file clip C:\\Files\\original.txt').check();
+  await page.evaluate(() => { (window as any).__lan.recoveryError = 'The recovery preview changed. Review the files again.'; });
+  await page.getByRole('button', { name: 'Recover reviewed files' }).click();
+  await expect(page.getByRole('alert')).toContainText('preview changed');
+  await expect(page.getByRole('button', { name: 'Review local files' })).toBeEnabled();
+  await page.evaluate(() => { (window as any).__lan.recoveryError = ''; });
+  await page.getByRole('button', { name: 'Review local files' }).click();
+  await expect(page.getByRole('button', { name: 'Recover reviewed files' })).toBeDisabled();
+  await page.getByLabel("I recognize this old identity and these are this computer's original files.").check(); await page.getByLabel('Select file clip C:\\Files\\original.txt').check(); await page.getByRole('button', { name: 'Recover reviewed files' }).click();
+  expect((await calls(page, 'recovery_files')).at(-1)!.args).toEqual({ origin: 'old-identity', selected: ['original-clip'], fingerprint: 'reviewed-files', offset: 0 });
+  await expect(page.getByRole('status')).toContainText('approve this replacement on the other computers');
+  await expect(page.getByRole('region', { name: 'Recovered file identities' })).toContainText('1 reviewed file clip');
+  await page.getByRole('button', { name: 'Stop recovery for old-identity' }).click(); await expect(page.getByRole('region', { name: 'Recovered file identities' })).toHaveCount(0);
+  expect(await calls(page, 'copy_block')).toHaveLength(0);
+});
+
+test('replacement approval binds the current key and review version and retires the old peer only on approval', async ({ page }) => {
+  await desktop(page); await enable(page); await recoveryState(page);
+  await page.evaluate(() => {
+    const state = (window as any).__lan;
+    state.status.peers = [{ id: 'new-source', name: 'Replacement laptop', address: '100.64.1.2:45877', publicKey: 'ab'.repeat(32), lastSync: null, error: '' }, { id: 'old-identity', name: 'Old laptop', address: '100.64.1.3:45877', publicKey: 'cd'.repeat(32), lastSync: null, error: '' }];
+    state.status.recovery.requests = [{ source: 'new-source', key: 'ab'.repeat(32), origin: 'old-identity', version: 'review-1', count: 2 }]; state.emit('lan-changed');
+  });
+  const request = page.getByRole('region', { name: 'Device recovery approvals' });
+  await expect(request).toContainText('each other computer approves separately'); await expect(request).toContainText('ab'.repeat(32));
+  expect(await calls(page, 'recovery_approve')).toHaveLength(0); await expect(page.getByRole('button', { name: 'Sync now with Old laptop' })).toBeVisible();
+  await request.getByRole('button', { name: 'Approve replacement from Replacement laptop' }).click();
+  expect((await calls(page, 'recovery_approve'))[0].args).toEqual({ source: 'new-source', key: 'ab'.repeat(32), origin: 'old-identity', version: 'review-1' });
+  await expect(page.getByRole('button', { name: 'Sync now with Old laptop' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Approved replacement devices' })).toContainText('Files served by Replacement laptop');
+  await page.getByRole('button', { name: 'Remove replacement for old-identity' }).click(); expect((await calls(page, 'recovery_remove_route'))[0].args.origin).toBe('old-identity');
+  await page.evaluate(() => { const state = (window as any).__lan; state.status.recovery.requests = [{ source: 'new-source', key: 'ab'.repeat(32), origin: 'old-identity', version: 'review-2', count: 2 }]; state.emit('lan-changed'); });
+  await page.getByRole('button', { name: 'Reject replacement' }).click(); expect((await calls(page, 'recovery_reject'))[0].args.version).toBe('review-2');
+});
+
+test('expanded recovery wraps long IDs and file paths at the minimum window width', async ({ page }) => {
+  await page.setViewportSize({ width: 740, height: 560 }); await desktop(page); await recoveryState(page);
+  await page.getByLabel('Old device ID', { exact: true }).selectOption('old-identity'); await page.getByRole('button', { name: 'Review local files' }).click();
+  await page.evaluate(() => { const state = (window as any).__lan; state.status.recovery.claims = [{ origin: 'a'.repeat(128), version: 'review', count: 1 }]; state.emit('lan-changed'); });
+  const panel = page.getByRole('region', { name: 'Devices & sync', exact: true });
+  expect(await panel.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+  const confirm = page.getByLabel("I recognize this old identity and these are this computer's original files."); await confirm.focus(); await page.keyboard.press('Space');
+  await page.getByLabel('Select file clip C:\\Files\\original.txt').check();
+  await expect(page.getByRole('button', { name: 'Recover reviewed files' })).toBeEnabled();
+  await page.screenshot({ path: test.info().outputPath('recovery-minimum-light.png'), animations: 'disabled' });
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await page.screenshot({ path: test.info().outputPath('recovery-minimum-dark.png'), animations: 'disabled' });
+});
+
+test('recovery pagination clears unchecked scope and grants only explicitly selected clips on the reviewed page', async ({ page }) => {
+  await desktop(page); await recoveryState(page);
+  await page.evaluate(() => {
+    const state = (window as any).__lan; const base = { origin: 'old-identity', available: 51, unavailable: 0, examples: [], problems: [], fingerprint: 'all-reviewed-files', total: 51 };
+    state.filePages = { 0: { ...base, offset: 0, clips: Array.from({ length: 50 }, (_, i) => ({ id: `clip-${i}`, paths: [`C:\\Files\\${i}.txt`], error: null })) }, 50: { ...base, offset: 50, clips: [{ id: 'clip-50', paths: ['C:\\Files\\50.txt'], error: null }] } };
+  });
+  await page.getByLabel('Old device ID', { exact: true }).selectOption('old-identity'); await page.getByRole('button', { name: 'Review local files' }).click();
+  await page.getByLabel('Select file clip C:\\Files\\0.txt', { exact: true }).check();
+  await page.getByRole('button', { name: 'Next recovery page' }).click();
+  await expect(page.getByRole('region', { name: 'Local file recovery preview' })).toContainText('Showing 51–51 of 51 clips');
+  await expect(page.getByRole('button', { name: 'Recover reviewed files' })).toBeDisabled();
+  await page.getByLabel('Select file clip C:\\Files\\50.txt', { exact: true }).check(); await page.getByLabel("I recognize this old identity and these are this computer's original files.").check();
+  await page.getByRole('button', { name: 'Recover reviewed files' }).click();
+  expect((await calls(page, 'recovery_files')).at(-1)!.args).toEqual({ origin: 'old-identity', selected: ['clip-50'], fingerprint: 'all-reviewed-files', offset: 50 });
 });
 test('a LAN initialization failure leaves the local library available', async ({ page }) => {
   await desktop(page, true); await expect(page.getByRole('region', { name: 'Devices & sync' }).getByRole('alert')).toContainText('LAN device identity is damaged');

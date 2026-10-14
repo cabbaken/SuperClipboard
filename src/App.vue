@@ -51,8 +51,8 @@ const reload = () => window.location.reload();
 function openDevices() { closeContextMenu(); devicesVisited.value = true; page.value = 'devices'; }
 function openNewClip() { page.value = 'clips'; modal.value = 'new'; }
 watch(page, async value => { await nextTick(); if (value === 'devices') mainHeading.value?.focus(); else searchInput.value?.focus(); });
-function origin(block: Block) { if (!lanStatus.value || block.originDevice === lanStatus.value.deviceId) return ''; const peer = lanStatus.value.peers.find(p => p.id === block.originDevice); return peer ? `${peer.name} · ${peer.address}` : 'Another device'; }
-async function refreshLan() { if (adapter.desktop) lanStatus.value = await lan.status(); }
+function origin(block: Block) { if (!lanStatus.value || block.originDevice === lanStatus.value.deviceId) return ''; if (block.id === selectedId.value && fileStatus.value?.local) return 'This computer · recovered files'; const route = lanStatus.value.recovery?.routes.find(r => r.origin === block.originDevice); const peer = lanStatus.value.peers.find(p => p.id === (route?.source || block.originDevice)); return peer ? `${peer.name}${route ? ' · recovered files' : ''} · ${peer.address}` : 'Another device'; }
+async function refreshLan() { if (adapter.desktop) { lanStatus.value = await lan.status(); if (selected.value?.files.length) await refreshFileStatus(selected.value); } }
 function date(block: Block) { return new Date(block.capturedAt ?? block.observedAt).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }); }
 function icon(kind: string) { return kind === 'image' ? Image : kind === 'files' ? Files : FileText; }
 function notify(message: string, error = false) { toast.value = message; toastError.value = error; clearTimeout(toastTimer); toastTimer = setTimeout(() => toast.value = '', error ? 9000 : 3500); }

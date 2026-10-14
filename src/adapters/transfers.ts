@@ -6,7 +6,7 @@ import { adapter } from '.';
 import type { Block, FileRef } from '../domain/types';
 
 export interface TransferProgress { job: string; id: string; phase: string; received: number; total: number; name: string }
-export interface FileStatus { cached: boolean; message: string }
+export interface FileStatus { cached: boolean; local?: boolean; message: string }
 export interface DownloadResult { directory: string; files: FileRef[] }
 
 // Each panel owns its initiating job. Native cancellation identifies that exact job.

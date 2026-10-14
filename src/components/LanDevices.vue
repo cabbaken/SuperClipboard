@@ -4,6 +4,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Monitor, ShieldCheck, Plus, ArrowRight, RefreshCw } from 'lucide-vue-next';
 import { lan } from '../adapters/lan';
 import type { LanConfig, LanStatus } from '../domain/lan';
+import DeviceRecovery from './DeviceRecovery.vue';
 const props = defineProps<{ desktop: boolean }>();
 const status = ref<LanStatus>();
 const config = ref<LanConfig>({ enabled: false, name: '', port: 45877, syncOnStartup: true });
@@ -86,6 +87,7 @@ onUnmounted(() => { disposed = true; dispose?.(); });
                 <label class="lan-check"><input v-model="config.syncOnStartup" type="checkbox" :disabled="busy" /><span>Sync existing history on startup<small>New copies sync automatically while sharing is on.</small></span></label>
               </details>
               <button class="primary-button" @click="save" :disabled="busy">Save LAN settings</button>
+              <DeviceRecovery :status="status" @refresh="refresh().catch(e => { error = String(e); })" />
             </section>
             <section class="lan-card" aria-label="Paired computers">
               <h2><Monitor :size="19" />Paired computers<span class="lan-count">{{ status.peers.length }}</span></h2>
