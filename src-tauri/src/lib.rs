@@ -4,6 +4,7 @@ mod capture_guard;
 mod caret;
 #[cfg(feature = "desktop")]
 mod desktop;
+mod group;
 pub mod lan;
 mod live_sync;
 pub mod models;

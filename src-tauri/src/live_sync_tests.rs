@@ -271,3 +271,272 @@ fn disabling_sharing_and_removing_a_peer_stop_automatic_delivery_and_reenable_ca
         a.live_jobs.load(Ordering::SeqCst) == 0
     });
 }
+
+#[test]
+fn empty_three_and_four_computer_groups_converge_and_metadata_quiesces() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = device(dir.path(), "a", true);
+    let b = device(dir.path(), "b", true);
+    let c = device(dir.path(), "c", true);
+    tests::pair(&a, &b);
+    tests::pair(&b, &c);
+    wait("empty three-computer group", 10, || {
+        [&a, &b, &c].iter().all(|d| d.peers().unwrap().len() == 2)
+    });
+    let introduced = a
+        .peers()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == c.store.device)
+        .unwrap();
+    assert_eq!(
+        introduced.introduced_by.as_deref(),
+        Some(b.store.device.as_str())
+    );
+    assert!(a
+        .authorized(&c.store.device, &hex(&c.identity.public))
+        .is_ok());
+    let d = device(dir.path(), "d", true);
+    tests::pair(&c, &d);
+    wait("transitive four-computer group", 10, || {
+        [&a, &b, &c, &d]
+            .iter()
+            .all(|d| d.peers().unwrap().len() == 3)
+    });
+    let synced = || {
+        [&a, &b, &c, &d]
+            .iter()
+            .map(|d| {
+                d.peers()
+                    .unwrap()
+                    .into_iter()
+                    .map(|p| (p.id, p.last_sync))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+    // A zero active-job count also occurs between busy retries. Require all
+    // targets to have synced and a quiet interval before testing steady state.
+    let mut previous = synced();
+    let mut stable_since = Instant::now();
+    wait("empty group metadata settles", 15, || {
+        let current = synced();
+        let ready = [&a, &b, &c, &d].iter().all(|d| {
+            d.live_jobs.load(Ordering::SeqCst) == 0
+                && d.peers()
+                    .unwrap()
+                    .iter()
+                    .all(|p| p.last_sync.is_some() && p.error.is_empty())
+        });
+        if current != previous || !ready {
+            previous = current;
+            stable_since = Instant::now();
+            return false;
+        }
+        stable_since.elapsed() >= Duration::from_secs(1)
+    });
+    let before = synced();
+    thread::sleep(Duration::from_millis(500));
+    assert_eq!(before, synced(), "Equal membership snapshots must settle");
+    assert!([&a, &b, &c, &d]
+        .iter()
+        .all(|d| d.store.stats().unwrap().total == 0));
+}
+
+#[test]
+fn group_introductions_enable_direct_history_and_file_copy_with_gateway_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = device(dir.path(), "a", false);
+    let b = device(dir.path(), "b", false);
+    let c = device(dir.path(), "c", false);
+    tests::pair(&a, &b);
+    tests::pair(&b, &c);
+    b.sync_peer(&a.store.device).unwrap();
+    c.sync_peer(&b.store.device).unwrap();
+    assert!(a.peers().unwrap().iter().any(|p| p.id == c.store.device));
+    assert!(c.peers().unwrap().iter().any(|p| p.id == a.store.device));
+    let mut config = b.config().unwrap();
+    config.enabled = false;
+    b.configure(config).unwrap();
+    let source = dir.path().join("direct-file.txt");
+    std::fs::write(&source, b"received directly from c").unwrap();
+    let mut clip = input("direct c history with file");
+    clip.files = Some(vec![FileRef {
+        path: source.to_string_lossy().into_owned(),
+        name: "direct-file.txt".into(),
+        directory: false,
+        size: Some(std::fs::metadata(&source).unwrap().len()),
+        modified: None,
+    }]);
+    c.store.capture(clip).unwrap();
+    a.sync_peer(&c.store.device).unwrap();
+    let received = page(&a, "direct c history").blocks.remove(0);
+    assert_eq!(received.origin_device, c.store.device);
+    let transfers = crate::transfer::Transfers::new(
+        a.store.clone(),
+        Ok(a.0.clone()),
+        dir.path().join("file-cache"),
+        |_| {},
+    );
+    let mut copied = vec![];
+    transfers
+        .copy(&received.id, &uuid::Uuid::new_v4().to_string(), |files| {
+            copied = files;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(
+        std::fs::read(&copied[0].path).unwrap(),
+        b"received directly from c"
+    );
+    assert_eq!(a.store.stats().unwrap().total, 1);
+}
+
+#[test]
+fn startup_group_discovery_and_renames_do_not_share_retained_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = device(dir.path(), "a", false);
+    let b = device(dir.path(), "b", false);
+    tests::pair(&a, &b);
+    capture(&a, "retained before startup");
+    a.stop().unwrap();
+    thread::sleep(Duration::from_millis(30));
+    let restarted = Device(Lan::new(a.store.clone(), || {}).unwrap());
+    restarted.start().unwrap();
+    wait("metadata-only startup completes", 5, || {
+        restarted.peers().unwrap()[0].last_sync.is_some()
+    });
+    assert_eq!(b.store.stats().unwrap().total, 0);
+    let mut config = restarted.config().unwrap();
+    config.name = "Renamed A".into();
+    restarted.configure(config).unwrap();
+    wait("own name refreshes through metadata", 5, || {
+        b.peers().unwrap()[0].name == "Renamed A"
+    });
+    assert_eq!(b.store.stats().unwrap().total, 0);
+    capture(&restarted, "new copy after startup");
+    wait("history generation still catches up", 5, || {
+        b.store.stats().unwrap().total == 2
+    });
+}
+
+#[test]
+fn local_removal_survives_restart_and_stale_group_ads_until_explicit_pairing() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = device(dir.path(), "a", false);
+    let b = device(dir.path(), "b", false);
+    let c = device(dir.path(), "c", false);
+    tests::pair(&a, &b);
+    tests::pair(&b, &c);
+    b.sync_peer(&a.store.device).unwrap();
+    c.sync_peer(&b.store.device).unwrap();
+    let saved = format!("100.101.102.103:{}", c.config().unwrap().port);
+    a.set_address(&c.store.device, &saved).unwrap();
+    b.sync_peer(&a.store.device).unwrap();
+    assert_eq!(
+        a.peers()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == c.store.device)
+            .unwrap()
+            .address,
+        saved
+    );
+    a.forget(&c.store.device).unwrap();
+    b.sync_peer(&a.store.device).unwrap();
+    assert!(!a.peers().unwrap().iter().any(|p| p.id == c.store.device));
+    assert!(a
+        .authorized(&c.store.device, &hex(&c.identity.public))
+        .is_err());
+    a.stop().unwrap();
+    thread::sleep(Duration::from_millis(30));
+    let restarted = Device(Lan::create(a.store.clone(), || {}, false).unwrap());
+    restarted.start().unwrap();
+    b.sync_peer(&restarted.store.device).unwrap();
+    assert!(!restarted
+        .peers()
+        .unwrap()
+        .iter()
+        .any(|p| p.id == c.store.device));
+    tests::pair(&restarted, &c);
+    assert!(restarted
+        .authorized(&c.store.device, &hex(&c.identity.public))
+        .is_ok());
+    let blocked: Vec<String> = restarted.store.lan_get("blocked").unwrap().unwrap();
+    assert!(!blocked.contains(&c.store.device));
+    let original_key = hex(&c.identity.public);
+    let mut conflict = b
+        .peers()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == c.store.device)
+        .unwrap();
+    conflict.public_key = "99".repeat(32);
+    b.save_peer(conflict).unwrap();
+    assert!(restarted
+        .sync_peer(&b.store.device)
+        .unwrap_err()
+        .contains("conflicts"));
+    assert_eq!(
+        restarted
+            .peers()
+            .unwrap()
+            .into_iter()
+            .find(|p| p.id == c.store.device)
+            .unwrap()
+            .public_key,
+        original_key
+    );
+}
+
+#[test]
+fn legacy_inventory_frames_remain_compatible_with_group_only_exchange() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = device(dir.path(), "a", false);
+    let b = device(dir.path(), "b", false);
+    tests::pair(&a, &b);
+    // A legacy initiator omits groupOnly and sends the original Inventory JSON.
+    let mut channel = Channel::connect(
+        address(&format!("127.0.0.1:{}", a.config().unwrap().port)).unwrap(),
+        &b.identity,
+        Some(&hex(&a.identity.public)),
+    )
+    .unwrap();
+    channel.send_json(&serde_json::json!({ "version": 1, "operation": "sync", "device": b.store.device, "name": "Legacy B", "port": b.config().unwrap().port, "secret": "" })).unwrap();
+    let remote: Inventory = channel.answer().unwrap();
+    assert!(remote.items.is_empty());
+    channel
+        .send_json(&Inventory {
+            items: vec![],
+            hashes: vec![],
+        })
+        .unwrap();
+    assert!(channel.read_json::<Vec<String>>().unwrap().is_empty());
+    channel.send_json(&Vec::<String>::new()).unwrap();
+    assert_eq!(channel.answer::<usize>().unwrap(), 0);
+    drop(channel);
+    capture(&a, "legacy retained history");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    b.set_address(&a.store.device, &listener.local_addr().unwrap().to_string())
+        .unwrap();
+    let identity = a.identity.clone();
+    let old_snapshot = a.store.sync_snapshot().unwrap();
+    let server = thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut channel = Channel::accept(stream, &identity).unwrap();
+        let hello: serde_json::Value = channel.read_json().unwrap();
+        assert_eq!(hello["groupOnly"], true);
+        channel.send_answer(&old_snapshot).unwrap();
+        let local: Inventory = channel.read_json().unwrap();
+        assert!(local.items.is_empty());
+        channel.send_json(&Vec::<String>::new()).unwrap();
+        assert!(channel.read_json::<Vec<String>>().unwrap().is_empty());
+        channel.send_answer(&0_usize).unwrap();
+    });
+    let result = b
+        .sync_peer_groups_live(&a.store.device, Arc::new(AtomicBool::new(true)))
+        .unwrap();
+    assert_eq!(result.received + result.sent, 0);
+    server.join().unwrap();
+    assert_eq!(b.store.stats().unwrap().total, 0);
+}

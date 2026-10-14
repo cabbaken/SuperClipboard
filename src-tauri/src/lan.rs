@@ -1,5 +1,6 @@
 //! SuperClipboard protocol 1: Noise XX, pinned device keys, explicit invitations.
 use crate::{
+    group::{self, Member},
     models::Block,
     store::{err, now, Result, Store},
     sync::{self, Bundle, Inventory, Payload, Revision},
@@ -51,6 +52,8 @@ pub struct Peer {
     pub public_key: String,
     pub last_sync: Option<i64>,
     pub error: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub introduced_by: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -94,6 +97,17 @@ struct Hello {
     name: String,
     port: u16,
     secret: String,
+    #[serde(default, rename = "groupOnly")]
+    group_only: bool,
+}
+// Keep Store's event inventory and archive representation unchanged. Older
+// protocol-1 peers ignore members; missing metadata is accepted on receipt.
+#[derive(Clone, Serialize, Deserialize)]
+struct Snapshot {
+    #[serde(flatten)]
+    inventory: Inventory,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    members: Option<Vec<Member>>,
 }
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -133,6 +147,7 @@ pub struct Lan {
     pending: Mutex<HashMap<String, Pending>>,
     operation: Mutex<()>,
     configuration: Mutex<()>,
+    group: Mutex<()>,
     message: Mutex<String>,
     notify: Arc<dyn Fn() + Send + Sync>,
     automatic: bool,
@@ -166,7 +181,7 @@ fn addresses(port: u16) -> Vec<String> {
     }
     result
 }
-fn address(s: &str) -> Result<SocketAddr> {
+pub(crate) fn address(s: &str) -> Result<SocketAddr> {
     let a: SocketAddr = s
         .trim()
         .parse()
@@ -220,6 +235,7 @@ impl Lan {
             pending: Mutex::new(HashMap::new()),
             operation: Mutex::new(()),
             configuration: Mutex::new(()),
+            group: Mutex::new(()),
             message: Mutex::new(String::new()),
             notify: Arc::new(notify),
             automatic,
@@ -246,29 +262,121 @@ impl Lan {
     }
     fn authorized(&self, id: &str, key: &str) -> Result<Peer> {
         self.enabled()?;
+        let blocked: Vec<String> = self.store.lan_get("blocked")?.unwrap_or_default();
+        if blocked.iter().any(|blocked| blocked == id) {
+            return Err("This device is not approved: it was removed on this computer. Pair it again explicitly.".into());
+        }
         self.peers()?
             .into_iter()
             .find(|p| p.id == id && p.public_key == key)
             .ok_or("This device is not approved. Pair it first.".into())
     }
     fn save_peer(&self, peer: Peer) -> Result<()> {
-        self.store.lan_update("peers", |peers: &mut Vec<Peer>| {
-            peers.retain(|p| p.id != peer.id);
-            peers.push(peer);
-            Ok(())
-        })?;
-        self.store.changes.wake();
+        let _group = self.group.lock().map_err(err)?;
+        let mut peers = self.peers()?;
+        let changed = peers.iter().find(|p| p.id == peer.id).is_none_or(|old| {
+            old.name != peer.name
+                || old.address != peer.address
+                || old.public_key != peer.public_key
+        });
+        peers.retain(|p| p.id != peer.id);
+        peers.push(peer.clone());
+        if peers.len() >= group::MAX_MEMBERS {
+            return Err("Paired group exceeds 1,024 computers.".into());
+        }
+        let mut blocked: Vec<String> = self.store.lan_get("blocked")?.unwrap_or_default();
+        blocked.retain(|id| id != &peer.id);
+        self.store.lan_set("blocked", &blocked)?;
+        self.store.lan_set("peers", &peers)?;
+        if changed {
+            self.store.changes.group_changed();
+        }
         Ok(())
     }
     fn refresh_peer(&self, peer: Peer) -> Result<()> {
+        let _group = self.group.lock().map_err(err)?;
+        let mut changed = false;
         self.store.lan_update("peers", |peers: &mut Vec<Peer>| {
             let old = peers
                 .iter_mut()
                 .find(|p| p.id == peer.id && p.public_key == peer.public_key)
                 .ok_or("Device approval was removed.")?;
+            changed = old.name != peer.name || old.address != peer.address;
             *old = peer;
             Ok(())
+        })?;
+        if changed {
+            self.store.changes.group_changed();
+        }
+        Ok(())
+    }
+    fn snapshot(&self, group_only: bool) -> Result<Snapshot> {
+        let _group = self.group.lock().map_err(err)?;
+        let config = self.config()?;
+        let mut members: Vec<Member> = self.peers()?.iter().map(Member::from).collect();
+        members.push(Member {
+            id: self.store.device.clone(),
+            name: config.name,
+            address: addresses(config.port)
+                .into_iter()
+                .find(|a| !a.starts_with("127.") && address(a).is_ok())
+                .unwrap_or(format!("127.0.0.1:{}", config.port)),
+            public_key: hex(&self.identity.public),
+        });
+        members.sort_by(|a, b| a.id.cmp(&b.id));
+        if members.len() > group::MAX_MEMBERS {
+            return Err("Paired group exceeds 1,024 computers.".into());
+        }
+        Ok(Snapshot {
+            inventory: if group_only {
+                Inventory {
+                    items: vec![],
+                    hashes: vec![],
+                }
+            } else {
+                self.store.sync_snapshot()?
+            },
+            members: Some(members),
         })
+    }
+    fn validate_members(&self, source: &Peer, members: Option<&[Member]>) -> Result<()> {
+        if let Some(members) = members {
+            group::validate(
+                members,
+                (&source.id, &source.public_key),
+                (&self.store.device, &hex(&self.identity.public)),
+                &self.peers()?,
+            )?;
+        }
+        Ok(())
+    }
+    fn receive_members(&self, source: &Peer, members: Option<&[Member]>) -> Result<()> {
+        let Some(members) = members else {
+            return Ok(());
+        };
+        let _group = self.group.lock().map_err(err)?;
+        // Recheck the direct source and local removals immediately before the
+        // commit, including after an interrupted/in-flight history exchange.
+        self.authorized(&source.id, &source.public_key)?;
+        let mut peers = self.peers()?;
+        let blocked: Vec<String> = self.store.lan_get("blocked")?.unwrap_or_default();
+        group::validate(
+            members,
+            (&source.id, &source.public_key),
+            (&self.store.device, &hex(&self.identity.public)),
+            &peers,
+        )?;
+        if group::merge(
+            &mut peers,
+            members,
+            &source.id,
+            &self.store.device,
+            &blocked,
+        )? {
+            self.store.lan_set("peers", &peers)?;
+            self.store.changes.group_changed();
+        }
+        Ok(())
     }
     pub fn status(&self) -> Result<Status> {
         let config = self.config()?;
@@ -315,6 +423,9 @@ impl Lan {
         }
         if let Some(listener) = listener {
             self.start_listener(listener, true)?;
+        }
+        if old.name != config.name || old.port != config.port {
+            self.store.changes.group_changed();
         }
         self.message.lock().map_err(err)?.clear();
         (self.notify)();
@@ -510,6 +621,7 @@ impl Lan {
                 address: endpoint.to_string(),
                 last_sync: None,
                 error: String::new(),
+                introduced_by: None,
             })?;
             (self.notify)();
         }
@@ -533,6 +645,7 @@ impl Lan {
             public_key: peer.public_key,
             last_sync: None,
             error: String::new(),
+            introduced_by: None,
         })?;
         *self.invitation.lock().map_err(err)? = None;
         (self.notify)();
@@ -545,25 +658,43 @@ impl Lan {
         Ok(())
     }
     pub fn forget(&self, id: &str) -> Result<()> {
+        if id.is_empty() || id.len() > 128 || id == self.store.device {
+            return Err("Choose a paired computer to remove.".into());
+        }
+        let _group = self.group.lock().map_err(err)?;
+        let mut blocked: Vec<String> = self.store.lan_get("blocked")?.unwrap_or_default();
+        if !blocked.iter().any(|blocked| blocked == id) {
+            blocked.push(id.into());
+            self.store.lan_set("blocked", &blocked)?;
+        }
+        let mut changed = false;
         self.store.lan_update("peers", |peers: &mut Vec<Peer>| {
+            changed = peers.iter().any(|p| p.id == id);
             peers.retain(|p| p.id != id);
             Ok(())
         })?;
-        self.store.changes.wake();
+        if changed {
+            self.store.changes.group_changed();
+        }
         (self.notify)();
         Ok(())
     }
     pub fn set_address(&self, id: &str, endpoint: &str) -> Result<()> {
         let endpoint = address(endpoint)?;
+        let _group = self.group.lock().map_err(err)?;
+        let mut changed = false;
         self.store.lan_update("peers", |peers: &mut Vec<Peer>| {
             let peer = peers
                 .iter_mut()
                 .find(|p| p.id == id)
                 .ok_or("Device is not paired.")?;
+            changed = peer.address != endpoint.to_string();
             peer.address = endpoint.to_string();
             Ok(())
         })?;
-        self.store.changes.wake();
+        if changed {
+            self.store.changes.group_changed();
+        }
         (self.notify)();
         Ok(())
     }
@@ -576,6 +707,7 @@ impl Lan {
             name: config.name,
             port: config.port,
             secret,
+            group_only: false,
         }
     }
     fn serve(&self, stream: TcpStream, remote: SocketAddr) -> Result<()> {
@@ -659,18 +791,27 @@ impl Lan {
         if hello.operation == "files" {
             return transfer::serve(&self.store, channel);
         }
-        let local = self.store.sync_snapshot()?;
+        let group_only = hello.group_only;
+        let local = self.snapshot(group_only)?;
         channel.send_json(&Answer {
             value: Some(local.clone()),
             error: String::new(),
         })?;
-        let remote: Inventory = channel.read_json()?;
+        let Snapshot {
+            inventory: remote,
+            members,
+        } = channel.read_json()?;
         sync::validate_snapshot(&remote)?;
+        self.validate_members(&peer, members.as_deref())?;
         let mut known: HashSet<String> = remote.hashes.into_iter().collect();
-        let wanted = sync::wanted(&local.items, &remote.items);
+        let wanted = if group_only {
+            vec![]
+        } else {
+            sync::wanted(&local.inventory.items, &remote.items)
+        };
         channel.send_json(&wanted)?;
         let requests: Vec<String> = channel.read_json()?;
-        if !valid_requests(&requests, &local.items) {
+        if !valid_requests(&requests, &local.inventory.items) {
             return Err("Invalid sync request.".into());
         }
         for id in requests {
@@ -688,6 +829,13 @@ impl Lan {
         }
         peer.last_sync = Some(now());
         peer.error.clear();
+        if let Some(member) = members
+            .as_ref()
+            .and_then(|members| members.iter().find(|m| m.id == peer.id))
+        {
+            peer.name = member.name.clone();
+        }
+        self.receive_members(&peer, members.as_deref())?;
         self.refresh_peer(peer)?;
         channel.send_json(&Answer {
             value: Some(received),
@@ -697,12 +845,24 @@ impl Lan {
         Ok(())
     }
     pub fn sync_peer(&self, id: &str) -> Result<SyncResult> {
-        self.sync_peer_inner(id, None)
+        self.sync_peer_inner(id, None, false)
     }
     pub(crate) fn sync_peer_live(&self, id: &str, alive: Arc<AtomicBool>) -> Result<SyncResult> {
-        self.sync_peer_inner(id, Some(alive))
+        self.sync_peer_inner(id, Some(alive), false)
     }
-    fn sync_peer_inner(&self, id: &str, alive: Option<Arc<AtomicBool>>) -> Result<SyncResult> {
+    pub(crate) fn sync_peer_groups_live(
+        &self,
+        id: &str,
+        alive: Arc<AtomicBool>,
+    ) -> Result<SyncResult> {
+        self.sync_peer_inner(id, Some(alive), true)
+    }
+    fn sync_peer_inner(
+        &self,
+        id: &str,
+        alive: Option<Arc<AtomicBool>>,
+        group_only: bool,
+    ) -> Result<SyncResult> {
         self.enabled()?;
         let mut peer = self
             .peers()?
@@ -725,17 +885,27 @@ impl Lan {
             self.authorized(&peer.id, &peer.public_key)?;
             channel.authorization =
                 Some((self.store.clone(), peer.id.clone(), channel.key.clone()));
-            channel.send_json(&self.hello("sync", String::new()))?;
-            let remote: Inventory = channel.answer()?;
+            let mut hello = self.hello("sync", String::new());
+            hello.group_only = group_only;
+            channel.send_json(&hello)?;
+            let Snapshot {
+                inventory: remote,
+                members,
+            } = channel.answer()?;
             sync::validate_snapshot(&remote)?;
+            self.validate_members(&peer, members.as_deref())?;
             let mut known: HashSet<String> = remote.hashes.into_iter().collect();
-            let local = self.store.sync_snapshot()?;
+            let local = self.snapshot(group_only)?;
             channel.send_json(&local)?;
             let requests: Vec<String> = channel.read_json()?;
-            if !valid_requests(&requests, &local.items) {
+            if !valid_requests(&requests, &local.inventory.items) {
                 return Err("Invalid peer sync request.".into());
             }
-            let wanted = sync::wanted(&local.items, &remote.items);
+            let wanted = if group_only {
+                vec![]
+            } else {
+                sync::wanted(&local.inventory.items, &remote.items)
+            };
             channel.send_json(&wanted)?;
             let mut received = 0;
             for id in &wanted {
@@ -751,6 +921,13 @@ impl Lan {
                 channel.send_bundle(&self.store.sync_bundle(id)?, &mut known)?;
             }
             let sent: usize = channel.answer()?;
+            if let Some(member) = members
+                .as_ref()
+                .and_then(|members| members.iter().find(|m| m.id == peer.id))
+            {
+                peer.name = member.name.clone();
+            }
+            self.receive_members(&peer, members.as_deref())?;
             Ok(SyncResult { received, sent })
         })();
         if alive
@@ -769,6 +946,7 @@ impl Lan {
         }
         // Do not recreate a peer removed while this connection was in flight.
         if self.authorized(&peer.id, &peer.public_key).is_ok() {
+            let _group = self.group.lock().map_err(err)?;
             self.store.lan_update("peers", |peers: &mut Vec<Peer>| {
                 if let Some(current) = peers
                     .iter_mut()
@@ -780,6 +958,7 @@ impl Lan {
                     }
                     if result.is_ok() {
                         current.last_sync = peer.last_sync;
+                        current.name = peer.name.clone();
                     }
                 }
                 Ok(())
@@ -941,7 +1120,11 @@ impl Channel {
         if let Some((store, id, key)) = &self.authorization {
             let config: Config = store.lan_get("config")?.unwrap_or_default();
             let peers: Vec<Peer> = store.lan_get("peers")?.unwrap_or_default();
-            if !config.enabled || !peers.iter().any(|p| &p.id == id && &p.public_key == key) {
+            let blocked: Vec<String> = store.lan_get("blocked")?.unwrap_or_default();
+            if !config.enabled
+                || blocked.contains(id)
+                || !peers.iter().any(|p| &p.id == id && &p.public_key == key)
+            {
                 return Err("LAN sharing was disabled or device approval was removed.".into());
             }
             if let Some(id) = &self.sharing {
