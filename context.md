@@ -135,6 +135,8 @@ October 14 group validation: all 65 Rust tests (51 library + 7 store + 7 sync), 
 
 October 14 group release: production frontend and Windows GNU release build passed, with the known nonfatal resource-manifest warning. Version 0.1.11 has matching executable FileVersion/ProductVersion and x64 architecture; executable is 8,380,928 bytes. ZIP is 3,739,216 bytes, SHA-256 `576eed0b9c8d93666938a46816e6820c8e10fbf492aa8e0c37518be7c4c0a3f8`. Its four program-only entries match the release directory. All 48 pre-existing 0.1.3–0.1.10 program/archive/checksum files retained their hashes. Package evidence: `build/qa/verify-relay-devices-release.ps1`, `relay-devices-release-baseline.json` and `relay-devices-release-verified.json`. Implementation/UI/build commits: `757452f`, `7787032`, `b7962ed`. Packaged native QA was not launched.
 
+October 14 re-pair investigation: all 66 Rust tests (52 library + 7 store + 7 sync) passed after adding `b4e1463`. The encrypted regression verifies uncached Copy before removal, the exact missing-origin-peer error while removed, uncached Copy after explicit same-identity re-pair, and Copy/Download after reopening both stores with persisted IDs/keys. Each attempt uses a fresh cache. Only a test changed; application code and the packaged 0.1.11 release remain unchanged. No frontend suites, release build, production data or OS clipboard were used in this investigation. The user's reported failure is still awaiting identity/pairing details.
+
 ### Environment and Constraints
 
 - Verified host tools: Node.js `v24.19.0`, pnpm `11.19.0`, Rust `1.99.0 (b940084d7 2026-09-28)`. Cargo manifest specifies edition 2021 and `rust-version = "1.85"`; the minimum-version build is not independently verified. Native clipboard library is `clipboard-rs 0.3.5`; rusqlite uses bundled SQLite and backup support.
@@ -163,6 +165,17 @@ Version 0.1.7 accepts shared IPv4 `100.64.0.0/10` for Tailscale/overlay VPN conn
 Transfers use bounded streaming buffers and SHA-256 checks, with in-memory manifests: at most 256 roots, 100,000 entries, 128 levels, 32 MiB JSON/receipts and 16 GiB file bytes. Copy's cache has a separate 2 GiB byte/100,000-entry budget plus metadata/filesystem overhead. LRU eviction excludes active and clipboard-protected content; protection persists across restart and conservatively retains prior/attempted publications on write errors/timeouts. A later successful copy releases old protection. Cleanup recognizes owned staging directories and checks immediate-parent confinement. Links/reparse points, special files, unsafe names, path traversal and internal case collisions fail explicitly. Duplicate selected root names get deterministic suffixes; empty folders and zero-byte files survive. Recorded root and streamed-file metadata plus final folder re-enumeration detect common changes, not exact copy-time snapshots. Permissions/attributes/timestamps and cut/move semantics are not replicated.
 
 ## Problems
+
+### Old remote file clips failed after removing and re-adding a computer
+
+- **Status:** investigating
+- **Observed:** The user reports old file clips failing after a source computer is removed and added again, although the files remain on that computer. Exact error: "The original source device is not paired. Pair it and sync before downloading."
+- **Investigation:** `Lan::with_files` raises this error before connecting, when no saved peer ID matches the clip's immutable `origin_device`. Same-installation direct re-pair preserves the ID/key and restores uncached Copy/Download in the encrypted regression, including after store reopen. Group gossip does not delete saved peers.
+- **Root cause:** Unconfirmed. Candidates are a new data folder/device ID (archive import preserves old clip origins but excludes local identity), or rejoining through another group member while the receiving computer still blocks the original source locally.
+- **Resolution:** No application change yet. Completed explicit pairing on the receiving computer restores a locally removed same-ID source. Preserve the original `data/history.sqlite3` to retain identity; a new installation can create a valid new-origin clip by copying the file again. Do not reassign old origins by computer name or IP.
+- **Result:** All 66 Rust tests passed; regression committed as `b4e1463`. No production history, clipboard or release artifacts changed.
+- **Remaining:** Confirm whether the source is listed on the receiving computer, whether re-pair was direct or through another member, and whether the original data folder was preserved; compare the failing clip's origin ID with the current source/peer IDs if needed.
+- **Blocked by:** User runtime identity/pairing details.
 
 ### Relayed computers were absent from Paired computers
 
