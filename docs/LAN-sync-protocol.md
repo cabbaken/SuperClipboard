@@ -2,6 +2,8 @@
 
 Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on-demand file/folder Download and Copy](LAN-file-transfer.md) over the same paired transport; 0.1.7 adds Tailscale IPv4 address support. Version 0.1.8 puts device settings and pairing instructions on a dedicated page inside the main panel. Version 0.1.9 adds automatic history sync after committed changes. Version 0.1.10 filters immediate matching clipboard-forwarder echoes after history Copy. This document describes history synchronization; file bytes remain separate from the history exchange.
 
+Version 0.1.11 makes pairing join a shared sync group. Approved computers introduce the other members they know, including their pinned device keys and connection addresses. With A paired to B and B paired to C, A and C become paired automatically and appear in each other's **Paired computers** list. Their direct sync and file transfer work when the saved addresses are reachable; history can still relay through B when a direct connection is unavailable. Update all computers to 0.1.11 or later for group introductions.
+
 ## Connect two computers
 
 1. Run a protocol-1 build of SuperClipboard on both computers. Open **Devices & sync** from the toolbar in each main panel.
@@ -15,6 +17,16 @@ Implemented on October 11, 2026 for SuperClipboard 0.1.5. Version 0.1.6 adds [on
 
 **Back to clips** or Escape returns to the history with its filters and selection preserved; Ctrl+K returns to search. Returning to Devices & sync retains unfinished form values while the window stays open. The settings page scrolls within the main panel at small sizes.
 
+### Automatically paired groups
+
+Creating/using a pairing code and approving a computer joins its known group. The paired computer may introduce members without a separate code for every pair; introduced members have the same sync and file-transfer approval as computers paired directly by code. The list labels them **Added through B** when B introduced them. Device names and addresses remain hints; connections must match each member's saved device ID and public key.
+
+Removing a computer revokes its direct approval on this installation and saves a local block against later automatic introductions. Other computers retain their own approvals and can still relay shared history in either direction. Explicit approved pairing on this installation clears the block. Removal does not erase saved history or set a group-wide content exclusion.
+
+Introductions are accepted only over an authenticated connection with an already approved computer. Gossip cannot replace an existing pinned key or overwrite an existing connection address, including a manually corrected address. Unknown/discovered computers and clipboard origin IDs alone do not grant approval. Older protocol-1 builds can still synchronize history and files, but do not propagate group introductions.
+
+Membership has a separate change generation from clipboard history. Startup with **Sync existing history on startup** unchecked still discovers group members; metadata-only exchanges send no clip payloads. A newly introduced peer receives normal catch-up, as with a new code-based pairing. Only meaningful membership/name/address changes schedule further group exchanges; successful timestamps and repeated equal lists do not create a continuous gossip loop.
+
 The browser edition explains that native LAN sharing is unavailable. LAN settings and device trust are separate from appearance/capture preferences. A failed listener or LAN initialization leaves the local library usable.
 
 ### Automatic delivery
@@ -25,7 +37,7 @@ At most four outgoing background jobs run at once, including jobs finishing afte
 
 Adding a peer, enabling sharing or restarting its listener schedules catch-up. At app launch, the checked default **Sync existing history on startup** sends retained history; unchecking it skips only that initial exchange. Later copies still trigger automatic sync. Disabled sharing and removed approvals stop delivery, and changed peer addresses wake pending work immediately. Retry state is in memory; retained history survives restart, but with startup catch-up unchecked it needs a later shared change, a new pairing or **Sync now** to initiate an exchange.
 
-The wire protocol and archive schema are unchanged. Older protocol-1 builds can receive an automatic exchange, but their own later copies require manual/startup sync. Update both computers to 0.1.9 or later for automatic sending in both directions. Files/folders send references and metadata automatically; their bytes remain on demand. The receiving OS clipboard remains unchanged.
+Protocol version 1 and the archive schema remain unchanged. Version 0.1.11 adds optional group metadata to existing JSON frames; older builds ignore it. Older protocol-1 builds can receive an automatic exchange, but their own later copies require manual/startup sync. Update both computers to 0.1.9 or later for automatic sending in both directions. Files/folders send references and metadata automatically; their bytes remain on demand. The receiving OS clipboard remains unchanged.
 
 ### Tailscale and virtual LANs
 
@@ -80,9 +92,11 @@ Mutable state uses a persisted logical counter and actor ID. The local clock adv
 
 Received payload lengths, MIME types, hashes, UTF-8, PNG bounds, event metadata and content-kind requirements are validated before each event transaction. Content cannot replace an existing event's immutable metadata under the same ID. An interrupted exchange may leave completed events committed; retry reconciles the remaining events without duplicates. The source/receiver rechecks approval before sending or committing content.
 
-Local sync records, immutable-content checks, device keys and peers use namespaced rows in the existing SQLite `settings` table. Never-shared metadata is collected when its event is removed. Shared revision/deletion records remain indefinitely; tombstone retirement and a metadata reset workflow are not implemented. Archives discard these rows and retain the existing portable schema.
+Local sync records, immutable-content checks, device keys, peers and local reintroduction blocks use namespaced rows in the existing SQLite `settings` table. Never-shared metadata is collected when its event is removed. Shared revision/deletion records remain indefinitely; tombstone retirement and a metadata reset workflow are not implemented. Archives discard these rows and retain the existing portable schema.
 
 Limits are 100,000 advertised event revisions, 400,000 payload hashes, 32 MiB per JSON object, four representations per event and 32 MiB per representation. Limits can reject a large inventory before the record-count bound. Bytes are chunked on the wire, but each clip's accepted representations are loaded into memory for validation; this is not a constant-memory large-file transfer implementation. No release performance budget is established.
+
+Group inventories contain at most 1,024 computers including this computer. Member IDs, names and address strings are at most 128 bytes; device keys are 32 bytes encoded as 64 hexadecimal characters. Duplicate IDs, invalid endpoints and key conflicts fail validation before introductions are committed. Local blocks and the introducing computer's current approval are checked again under the membership lock before saving; removals are also checked between encrypted chunks.
 
 ## Validation and remaining work
 
@@ -97,3 +111,5 @@ The 0.1.9 automatic sync passed all 47 Rust, 21 TypeScript and 49 browser cases 
 The 0.1.10 history-Copy echo fix passed 53 Rust, 21 TypeScript and 49 browser cases on October 12, followed by the Windows release build and package checks. New pure helpers test local publication identity, original synced-event retention, markerless GameViewer text/image echoes, pixel-equivalent PNG encodings, the two-second boundary, normal identical copies, changed content, stale/foreign markers and explicit Read clipboard. These fixtures do not access the OS clipboard or establish actual GameViewer interoperability. LAN protocol and archive schema remain unchanged.
 
 Physical LAN/firewall/VPN testing and macOS/Linux runtime validation remain necessary. Discovery broadcast behavior is network-dependent. File-content transfer is implemented in 0.1.6. Transfer resume, tombstone retirement, companion-browser connections, encryption at rest and LocalSend interoperability remain unimplemented.
+
+The 0.1.11 group implementation passed all 65 Rust, 21 TypeScript and 52 browser cases on October 14. Real encrypted fixtures discover a complete three/four-device group with no clips, then test direct A–C history/file transfer with B offline, startup/name-only exchanges without retained payloads, removal across restart/stale advertisements, explicit re-pairing, preserved endpoints, key conflicts and legacy JSON in both directions. Scheduler tests distinguish history/group acknowledgments and discard stale completions after same-key reapproval. Browser IPC mocks verify member labels, C-specific actions, live clip provenance and default/minimum layout. Windows build/package checks passed; actual physical group routing and native clipboard/file paste were not exercised.

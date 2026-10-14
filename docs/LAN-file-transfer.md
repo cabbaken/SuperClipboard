@@ -14,7 +14,7 @@ The main panel shows whether a local cache receipt exists. This is an availabili
 
 Copy verifies the resulting file-list clipboard format after writing; a library's success return alone is insufficient. A publication failure keeps the completed cache available for retry. Windows cache/download references use ordinary shell paths rather than verbatim filesystem prefixes. Mixed Windows file/image blocks publish retained image pixels through the registered PNG format within the same batch, avoiding the clipboard library's image setter clearing other formats. Compatibility with applications that require DIB images still needs native acceptance testing.
 
-The original device, paths, event ID, and text/image representations stay in history. Received cache paths are local runtime state. They are neither synchronized nor embedded in `.scclip` archives. Only the originating paired device serves the referenced files; another computer that relayed the history is not automatically a file source.
+The original device, paths, event ID, and text/image representations stay in history. Received cache paths are local runtime state. They are neither synchronized nor embedded in `.scclip` archives. Only the originating paired device serves the referenced files; another computer that relayed the history is not automatically a file source. Starting with 0.1.11, group members introduce the originating computer automatically: A can request C's files directly after joining through B, provided C's saved address is reachable. File bytes are not relayed through B.
 
 ## Completion, failure and retry
 

@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.10-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.10.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.11-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.11.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.10-windows-x64/
-  SuperClipboard-0.1.10.exe
+SuperClipboard-0.1.11-windows-x64/
+  SuperClipboard-0.1.11.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -91,9 +91,11 @@ Content that exceeds a capture limit is rejected rather than deliberately trunca
 
 Open **Devices & sync** from the main-panel toolbar on both desktop computers. Under **This computer**, choose a name, enable LAN sharing, and choose **Save LAN settings**. Under **Add a computer**, select **Create a code** on one computer and **Use a code** on the other. Share the code, approve the request on the source, then choose **Finish pairing** on the receiver. New copies then sync automatically to approved computers. Both computers need **0.1.9 or later** for automatic sending in both directions; **Sync now** remains available to check for missed history.
 
+Starting with **0.1.11**, pairing joins a shared sync group. With A paired to B and B paired to C, A and C become paired automatically and appear in **Paired computers**. Introduced members show **Added through B** and support direct sync/file transfer when reachable. Update all group computers to 0.1.11 or later. **Remove** revokes a computer locally and blocks automatic reintroduction here; explicit approved pairing restores it. Other computers keep their own approvals and can still relay its history. See [automatically paired groups](docs/LAN-sync-protocol.md#automatically-paired-groups).
+
 **Network settings** contains the port and **Sync existing history on startup** option. The checked default catches up retained history at launch; new copies sync automatically even when this option is unchecked. Enabling sharing or adding a paired computer also starts a catch-up exchange. Peer address changes are under **Connection details**; firewall/Tailscale guidance and discovery are under **Connection help & nearby discovery**. **Back to clips** or Escape returns to your previous filters and selection.
 
-Accepted copies, pin/local-only changes, shared deletions and added archive records schedule a history exchange. Rapid changes are combined while an exchange is running. Offline peers retry with increasing delays up to roughly 30 seconds; idle sync workers do not repeatedly poll peers. Received changes can relay to other paired computers without creating duplicate events. Disabling sharing or removing a peer stops delivery to it. Pending retry state is in memory; after restarting with startup catch-up unchecked, use **Sync now** or make another shared change to catch up retained history. Delivery latency over physical networks has not been benchmarked.
+Accepted copies, pin/local-only changes, shared deletions and added archive records schedule a history exchange. Rapid changes are combined while an exchange is running. Offline peers retry with increasing delays up to roughly 30 seconds; idle sync workers do not repeatedly poll peers. Received changes can relay to other paired computers without creating duplicate events. Disabling sharing stops exchanges on this computer. Removing a peer stops direct connections here; other approved members can still relay shared history in either direction. Pending retry state is in memory; after restarting with startup catch-up unchecked, use **Sync now** or make another shared change to catch up retained history. Delivery latency over physical networks has not been benchmarked.
 
 Connections are encrypted and tied to approved device keys. Nearby discovery does not grant trust. Use address entry when discovery is blocked, and update a paired device's address after its IP changes. Default ports are TCP `45877` and UDP `45878`; allow the app through the firewall on the private network. Sharing is disabled by default.
 
@@ -164,14 +166,14 @@ Build the release executable:
 .\scripts\dev.ps1 -Build
 ```
 
-This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.10`, the executable is `build/target/release/SuperClipboard-0.1.10.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
+This command checks version consistency, type-checks the Vue/TypeScript source, builds the frontend into `build/dist/`, and compiles the desktop executable into `build/target/release/`. At version `0.1.11`, the executable is `build/target/release/SuperClipboard-0.1.11.exe`. Running the Windows app requires Microsoft Edge WebView2 Runtime.
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.10` packages are preserved, so the next-release example uses `0.1.11`:
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.11` packages are preserved, so the next-release example uses `0.1.12`:
 
 ```powershell
-pnpm version:set 0.1.11
+pnpm version:set 0.1.12
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -181,10 +183,10 @@ pnpm version:set 0.1.11
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.11.exe
-build/releases/SuperClipboard-0.1.11-windows-x64/
-build/releases/SuperClipboard-0.1.11-windows-x64.zip
-build/releases/SuperClipboard-0.1.11-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.12.exe
+build/releases/SuperClipboard-0.1.12-windows-x64/
+build/releases/SuperClipboard-0.1.12-windows-x64.zip
+build/releases/SuperClipboard-0.1.12-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -312,6 +314,10 @@ The **0.1.9 Windows release build and package checks passed**: matching executab
 The **0.1.10 history-Copy echo fix** passed 53 Rust tests, 21 TypeScript tests and all 49 browser cases on October 12. Pure regressions simulate synced-block Copy, markerless GameViewer text/image rewrites, equivalent PNG pixels, repeated echoes, expiry, ordinary identical copies, changed content, stale/foreign markers and explicit Read clipboard. Publication preparation covers plain text, original paths, images and mixed cached-file representations. Actual GameViewer/native clipboard behavior was not exercised; the running app, history and OS clipboard were preserved.
 
 The **0.1.10 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `1d2e16fd45845f71cb0e2f10a037ccf4ad17cbfacc4b495380987574573ce643`. All 42 previous release program/archive/checksum files retained their hashes.
+
+The **0.1.11 automatically paired groups** passed 65 Rust tests, 21 TypeScript tests and all 52 browser cases on October 14. Real encrypted fixtures discover complete groups of three/four computers without any clips and verify direct A–C history/file transfer after B goes offline. Tests cover metadata-only startup/name changes, persistent local removal and explicit re-pairing, key conflicts, saved addresses, old JSON frames and idle settling. Browser IPC mocks check introduced C's own actions/source label, legacy peers, preserved forms and long names. Default/minimum layouts were visually inspected. These tests preserve the user's running app, history and clipboard; physical LAN/Tailscale group behavior and native file paste remain unverified.
+
+The **0.1.11 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `576eed0b9c8d93666938a46816e6820c8e10fbf492aa8e0c37518be7c4c0a3f8`. All 48 previous release program/archive/checksum files retained their hashes.
 
 ## Browser behavior
 
