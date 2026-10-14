@@ -57,6 +57,13 @@ members automatically, so A-B and B-C also pairs A-C. Update all computers to
 0.1.11 or later for group introductions. Members support direct sync and file
 transfer when reachable. Remove stops sharing on this computer and blocks later
 automatic introductions here; pair explicitly again to restore approval.
+After using a fresh data folder or importing old history, open Recover this device
+under This computer. Choose the original data/history.sqlite3 to restore its ID
+and key at restart while keeping current history. Keep the old installation closed.
+If its identity is lost, review and select specific local file clips, then approve
+this replacement separately on each other computer. Both sides need 0.1.12 or
+later for replacement recovery. Clip IDs and origins stay unchanged. A history
+archive does not restore identity credentials or include file bytes.
 Under Paired computers, Sync now checks for missed history. Network settings
 contains the port and initial startup catch-up option. Connection details contains
 each paired computer's address. Connection help & nearby discovery has setup

@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.11-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.11.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.12-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.12.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.11-windows-x64/
-  SuperClipboard-0.1.11.exe
+SuperClipboard-0.1.12-windows-x64/
+  SuperClipboard-0.1.12.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -105,7 +105,9 @@ Text, HTML/RTF, PNG images and file references sync with their original event ID
 
 History sync does not transfer file/folder bytes. **Copy files** requests them on demand and publishes local cache paths after verification. In the main panel, **Download** lets you choose a folder and saves a separate copy inside a new `SuperClipboard-<time>-<uuid>` subfolder. It preserves existing files and does not change the clipboard. Both actions show progress and support cancellation. Verified cache entries work offline. Copy's cache is limited to 2 GiB of file bytes and 100,000 entries; Download supports up to 16 GiB per transfer outside that cache.
 
-Both computers need 0.1.6 or later for file transfer. The originating paired computer must be online for uncached files. **Copy paths** and **Copy plain text** bypass transfer. See [LAN sync](docs/LAN-sync-protocol.md) and [Download, Copy, cache and transfer rules](docs/LAN-file-transfer.md). Browser companion connections remain unimplemented.
+Both computers need 0.1.6 or later for file transfer. The originating paired computer or an approved replacement must be online for uncached files. **Copy paths** and **Copy plain text** bypass transfer. See [LAN sync](docs/LAN-sync-protocol.md) and [Download, Copy, cache and transfer rules](docs/LAN-file-transfer.md). Browser companion connections remain unimplemented.
+
+Starting with **0.1.12**, **Recover this device** under This computer restores an original database's ID/key at restart while keeping current history. If the original identity is lost, review and select specific local file clips, then approve this replacement separately on each paired computer. Old clip IDs/origins remain intact; names/IPs do not establish ownership and ordinary history import does not restore credentials. See [device recovery](docs/device-recovery.md).
 
 ## Development environment
 
@@ -170,10 +172,10 @@ This command checks version consistency, type-checks the Vue/TypeScript source, 
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.11` packages are preserved, so the next-release example uses `0.1.12`:
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.12` packages are preserved, so the next-release example uses `0.1.13`:
 
 ```powershell
-pnpm version:set 0.1.12
+pnpm version:set 0.1.13
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -183,10 +185,10 @@ pnpm version:set 0.1.12
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.12.exe
-build/releases/SuperClipboard-0.1.12-windows-x64/
-build/releases/SuperClipboard-0.1.12-windows-x64.zip
-build/releases/SuperClipboard-0.1.12-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.13.exe
+build/releases/SuperClipboard-0.1.13-windows-x64/
+build/releases/SuperClipboard-0.1.13-windows-x64.zip
+build/releases/SuperClipboard-0.1.13-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -318,6 +320,10 @@ The **0.1.10 Windows release build and package checks passed**: matching executa
 The **0.1.11 automatically paired groups** passed 65 Rust tests, 21 TypeScript tests and all 52 browser cases on October 14. Real encrypted fixtures discover complete groups of three/four computers without any clips and verify direct A–C history/file transfer after B goes offline. Tests cover metadata-only startup/name changes, persistent local removal and explicit re-pairing, key conflicts, saved addresses, old JSON frames and idle settling. Browser IPC mocks check introduced C's own actions/source label, legacy peers, preserved forms and long names. Default/minimum layouts were visually inspected. These tests preserve the user's running app, history and clipboard; physical LAN/Tailscale group behavior and native file paste remain unverified.
 
 The **0.1.11 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `576eed0b9c8d93666938a46816e6820c8e10fbf492aa8e0c37518be7c4c0a3f8`. All 48 previous release program/archive/checksum files retained their hashes.
+
+The **0.1.12 device recovery** passed 75 Rust, 21 TypeScript and 58 browser cases on October 14, followed by the Windows release build. Tests cover selective/paginated file grants, immutable references, private clips, credentials and restart preparation, preserved history, original-key reconnection with a changed port, independent replacement approvals, uncached transfers after restart and revocation mid-transfer. Browser IPC remains mocked; physical recovery, native restart and clipboard/file paste remain unverified. See [recovery validation](docs/device-recovery.md#validation).
+
+The **0.1.12 Windows package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `ac724bc272cf9ae18febac6ae0dd575954ec7775fc42c35f41aadb60e50ddd45`. All 54 prior release program/archive/checksum files retained their hashes.
 
 ## Browser behavior
 

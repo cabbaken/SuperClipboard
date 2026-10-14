@@ -14,9 +14,11 @@ The main panel shows whether a local cache receipt exists. This is an availabili
 
 Copy verifies the resulting file-list clipboard format after writing; a library's success return alone is insufficient. A publication failure keeps the completed cache available for retry. Windows cache/download references use ordinary shell paths rather than verbatim filesystem prefixes. Mixed Windows file/image blocks publish retained image pixels through the registered PNG format within the same batch, avoiding the clipboard library's image setter clearing other formats. Compatibility with applications that require DIB images still needs native acceptance testing.
 
-The original device, paths, event ID, and text/image representations stay in history. Received cache paths are local runtime state. They are neither synchronized nor embedded in `.scclip` archives. Only the originating paired device serves the referenced files; another computer that relayed the history is not automatically a file source. Starting with 0.1.11, group members introduce the originating computer automatically: A can request C's files directly after joining through B, provided C's saved address is reachable. File bytes are not relayed through B.
+The original device, paths, event ID, and text/image representations stay in history. Received cache paths are local runtime state. They are neither synchronized nor embedded in `.scclip` archives. The originating paired device or an explicitly approved replacement (0.1.12) serves the referenced files; another computer that relayed the history is not automatically a file source. Starting with 0.1.11, group members introduce the originating computer automatically: A can request C's files directly after joining through B, provided C's saved address is reachable. File bytes are not relayed through B.
 
 ## Completion, failure and retry
+
+Version 0.1.12 adds [device recovery](device-recovery.md) for old-origin clips after a fresh installation/history import. Restore original credentials, or select verified local file clips and approve a replacement source separately on each receiver. Recovery preserves clip origins and references. Selected recovered files support local Copy/Download; uncached remote transfers require the explicit replacement route and its pinned key. Completed caches remain available offline after removal.
 
 Progress shows source checking, transferring, cached-file verification, saving, or clipboard publication. Cancel or Escape stops a cancellable job. Once verified content starts final publication, cancellation is disabled. Cancelling during connection setup may wait for the five-second connect timeout; an established socket and its handshake can be interrupted immediately.
 
@@ -36,7 +38,7 @@ Symbolic links, Windows reparse points/junctions, and special files are rejected
 
 ## Transfer protocol and limits
 
-The protocol-1 Noise connection described in [LAN sync](LAN-sync-protocol.md) adds the `files` operation. The receiver requests only a retained clip ID, never a remote path. The source resolves its own ordered file references and requires local origin and current sharing permission. Device-key approval and source sharing are checked while enumerating and between encrypted frames.
+The protocol-1 Noise connection described in [LAN sync](LAN-sync-protocol.md) adds the `files` operation. The receiver requests only a retained clip ID, never a remote path. The source resolves its own ordered file references and requires local origin or an exact reviewed-file grant, plus current sharing permission. Device-key approval, source ownership and sharing are checked while enumerating and between encrypted frames.
 
 1. The source sends a version-1 manifest with the clip identity, original roots, relative entries, types, lengths, and modification metadata.
 2. The receiver validates the manifest and reserves cache space when needed, then accepts or declines.

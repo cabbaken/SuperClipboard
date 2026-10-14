@@ -29,6 +29,10 @@ Membership has a separate change generation from clipboard history. Startup with
 
 The browser edition explains that native LAN sharing is unavailable. LAN settings and device trust are separate from appearance/capture preferences. A failed listener or LAN initialization leaves the local library usable.
 
+### Device recovery
+
+Version 0.1.12 adds [Recover this device](device-recovery.md). Original credentials can be restored at restart without replacing current history. Without those credentials, selected local file clips require an independently approved replacement route on each peer. Optional `recoveries` inventory metadata comes only from the directly authenticated source; member gossip does not propagate or approve replacements. Claims/routes and private keys stay out of history archives. Old clip origins remain immutable, and retired identities remain locally blocked.
+
 ### Automatic delivery
 
 With LAN sharing enabled, committed accepted copies, pin/local-only updates, shared deletions and newly imported archive records wake a background coordinator. It keeps one pending history generation per approved peer. Changes made during an exchange remain pending for the next exchange; rapid copies coalesce without dropping their distinct events. Received changes also wake the coordinator, allowing A → B → C delivery when only adjacent computers are paired. Equal revisions do not schedule further changes, so completed exchanges settle without a continuous loop.
