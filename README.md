@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. The build and native runtime
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.12-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.12.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.13-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.13.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.12-windows-x64/
-  SuperClipboard-0.1.12.exe
+SuperClipboard-0.1.13-windows-x64/
+  SuperClipboard-0.1.13.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -29,6 +29,7 @@ If `portable.flag` is absent, the app uses Tauri's normal application-data direc
 - **Pinning and retention:** pinned clips survive automatic retention and “Clear unpinned history.” The default limit is 1,000 unpinned clips; setting it to `0` keeps them without a count limit.
 - **Portable history:** export and import versioned `.scclip` SQLite archives. Imported events merge with existing history and appear in timestamp order.
 - **Desktop access:** tray menu, single running instance, configurable global shortcut, and copying a selected block back to the clipboard.
+- **Start at sign-in:** an optional desktop setting starts SuperClipboard in the tray when you sign in. It is off by default and belongs to this computer's user account.
 - **Appearance:** neutral light and dark themes with a blue accent, stronger text contrast, and larger labels; system appearance and a background image processed locally.
 - **Capture controls:** pause/resume and source-app exclusions. On Windows, the capture worker also respects supported clipboard markers that ask history managers to exclude content.
 - **Browser edition:** manual text creation, image uploads, Paste/Read clipboard actions, local history, pinning, search, and the same import/export format.
@@ -46,6 +47,10 @@ The side panel opens beside the editing caret on Windows when the active app exp
 Closing either desktop window hides it. Choose **Quit** from the tray menu to stop capture and exit. Use **Ctrl+Enter** (Cmd+Enter on macOS) to copy the selected clip as plain text when it has a text representation. Right-click a clip for Copy, Copy plain text, and Pin/Unpin; the main panel also offers Delete. Image clips show thumbnails directly in the list. Theme changes preview immediately in Preferences; Save preferences keeps the choice, and Cancel restores the saved appearance.
 
 **Change the global shortcut:** open Preferences in the main panel, click the current shortcut, and press the new key combination. Include Ctrl, Alt, or the Windows/Command key. For combinations such as Alt+Space that open a native window menu during recording, click **Type shortcut** and enter the text `Alt+Space` instead. Click **Save preferences** to apply it immediately; Cancel keeps the saved shortcut. **Reset default** restores Ctrl/Cmd+Shift+Space. If registration fails, Preferences stays open with an error and the previous working shortcut stays active.
+
+**Start automatically:** open **Preferences → System**, enable **Start SuperClipboard when I sign in**, and click **Save preferences**. It starts in the tray at sign-in; open either panel through the tray or global shortcut. Turn the option off and save to stop automatic launching. Cancel discards the change. On Windows this uses the current user's [Run entry](https://learn.microsoft.com/en-us/windows/win32/setupapi/run-and-runonce-registry-keys), with a quoted executable path and Task Manager's startup state. It starts after you sign in, rather than running as a system service before sign-in.
+
+After moving or updating a portable build, run the executable you want, open Preferences, leave startup checked and save again to update the startup path. There is one SuperClipboard startup entry per Windows user. History import/export does not change it. Startup-check failures leave the rest of Preferences available; a failed save keeps the dialog open. macOS/Linux use the [Tauri autostart plugin](https://v2.tauri.app/plugin/autostart/) and still need platform runtime validation.
 
 Both panels support Ctrl/Cmd+K for search and arrow keys to browse results. In the side panel, Down after the last loaded clip selects **Load more clips**; Enter loads the next page, selects its first clip, and keeps the panel open. Activating Load more returns keyboard focus to search immediately and keeps it there after loading, so you can type a new query without clicking the search box. The main panel also supports Ctrl/Cmd+N for a new clip and Ctrl/Cmd+, for preferences.
 
@@ -172,10 +177,10 @@ This command checks version consistency, type-checks the Vue/TypeScript source, 
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.12` packages are preserved, so the next-release example uses `0.1.13`:
+Choose an unused stable version **before building a new distributed release**. Existing `0.1.13` packages are preserved, so the next-release example uses `0.1.14`:
 
 ```powershell
-pnpm version:set 0.1.13
+pnpm version:set 0.1.14
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -185,10 +190,10 @@ pnpm version:set 0.1.13
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.13.exe
-build/releases/SuperClipboard-0.1.13-windows-x64/
-build/releases/SuperClipboard-0.1.13-windows-x64.zip
-build/releases/SuperClipboard-0.1.13-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.14.exe
+build/releases/SuperClipboard-0.1.14-windows-x64/
+build/releases/SuperClipboard-0.1.14-windows-x64.zip
+build/releases/SuperClipboard-0.1.14-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -324,6 +329,10 @@ The **0.1.11 Windows release build and package checks passed**: matching executa
 The **0.1.12 device recovery** passed 75 Rust, 21 TypeScript and 58 browser cases on October 14, followed by the Windows release build. Tests cover selective/paginated file grants, immutable references, private clips, credentials and restart preparation, preserved history, original-key reconnection with a changed port, independent replacement approvals, uncached transfers after restart and revocation mid-transfer. Browser IPC remains mocked; physical recovery, native restart and clipboard/file paste remain unverified. See [recovery validation](docs/device-recovery.md#validation).
 
 The **0.1.12 Windows package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `ac724bc272cf9ae18febac6ae0dd575954ec7775fc42c35f41aadb60e50ddd45`. All 54 prior release program/archive/checksum files retained their hashes.
+
+The **0.1.13 sign-in startup option** passed 85 Rust tests, 21 TypeScript tests and all 66 browser cases on October 24. Startup tests use a mocked registry and desktop bridge to cover enabling/disabling, quoted Unicode/space-containing Windows paths, portable target refresh, Task Manager overrides, exact rollback after partial registration or failed persistence, Save/Cancel, keyboard use, read/save errors and the minimum window size in both themes. The desktop compile check passed. Real Windows sign-in and macOS/Linux startup remain unverified; the running app, history, OS clipboard and Windows startup entries were preserved.
+
+The **0.1.13 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `04e3ed8c4a56d16b8fe9e301fe4dd84bc135389ca4da926879e34b9cd0a95d7c`. All 60 prior release program/archive/checksum files retained their hashes.
 
 ## Browser behavior
 
