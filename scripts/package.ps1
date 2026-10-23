@@ -78,6 +78,12 @@ For Tailscale, use numeric 100.x IPv4 addresses with the configured TCP port
 (default 45877). Enter addresses manually; both computers need 0.1.7 or later.
 In Preferences, record a global shortcut or use Type shortcut for combinations
 such as Alt+Space. Save preferences applies it; Cancel keeps the saved shortcut.
+Under Preferences > System, turn on Start SuperClipboard when I sign in and
+choose Save preferences. It starts in the tray when you sign in to Windows.
+Startup is off by default. Turn it off and save to stop automatic launching.
+After moving or updating a portable build, run the copy you want, leave startup
+checked and save again to register its current executable location. This setting
+applies to your Windows user and is not included in exported history.
 Choose Quit from the tray menu to stop capture and exit.
 
 History is saved in data/history.sqlite3 beside the executable. Use Export history
