@@ -15,6 +15,8 @@ mod panel_layout;
 #[cfg(any(feature = "desktop", all(test, windows)))]
 mod publication;
 pub mod recovery;
+#[cfg(any(feature = "desktop", test))]
+mod startup;
 pub mod store;
 pub mod sync;
 pub mod transfer;

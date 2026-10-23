@@ -58,7 +58,7 @@ export interface Adapter {
   remove(id: string): Promise<void>;
   clear(): Promise<void>;
   settings(): Promise<Settings>;
-  saveSettings(settings: Settings): Promise<void>;
+  saveSettings(settings: Settings, startAtLogin?: boolean): Promise<void>;
   exportArchive(): Promise<ExportResult>;
   importArchive(file?: File): Promise<ImportResult | null>;
   copy(block: Block, plain?: boolean, path?: boolean, job?: string): Promise<void>;

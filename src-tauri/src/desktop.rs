@@ -16,6 +16,8 @@ use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Emitter, Manager, State,
 };
+#[cfg(not(windows))]
+use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
 pub struct Backend {
@@ -255,10 +257,23 @@ async fn get_settings(state: State<'_, Backend>) -> Result<Settings> {
     blocking(move || store.settings()).await
 }
 #[tauri::command]
+async fn startup_enabled(app: tauri::AppHandle) -> Result<bool> {
+    #[cfg(windows)]
+    {
+        let _ = app;
+        crate::startup::windows::WindowsRegistration::default().enabled()
+    }
+    #[cfg(not(windows))]
+    app.autolaunch()
+        .is_enabled()
+        .map_err(|error| error.to_string())
+}
+#[tauri::command]
 async fn save_settings(
     app: tauri::AppHandle,
     state: State<'_, Backend>,
     settings: Settings,
+    start_at_login: Option<bool>,
 ) -> Result<()> {
     let old = state.store.settings()?;
     let previous = old.shortcut.parse::<Shortcut>().ok();
@@ -282,7 +297,22 @@ async fn save_settings(
     };
     let store = state.store.clone();
     let preferences = settings.clone();
-    if let Err(error) = blocking(move || store.save_settings(&preferences)).await {
+    let startup_app = app.clone();
+    if let Err(error) = blocking(move || {
+        #[cfg(windows)]
+        let registration = &crate::startup::windows::WindowsRegistration::default();
+        #[cfg(windows)]
+        let _ = startup_app;
+        #[cfg(not(windows))]
+        let registration = startup_app.autolaunch();
+        #[cfg(not(windows))]
+        let registration = &*registration;
+        crate::startup::save(registration, start_at_login, || {
+            store.save_settings(&preferences)
+        })
+    })
+    .await
+    {
         if newly_registered {
             let _ = app.global_shortcut().unregister(shortcut);
         }
@@ -443,14 +473,18 @@ fn open_side_panel(app: tauri::AppHandle) -> Result<()> {
 }
 pub fn run() {
     let mut context = tauri::generate_context!();
-    if std::env::var_os("SUPERCLIPBOARD_START_HIDDEN").is_some() {
+    if crate::startup::from_login(std::env::args_os())
+        || std::env::var_os("SUPERCLIPBOARD_START_HIDDEN").is_some()
+    {
         for window in &mut context.config_mut().app.windows {
             window.visible = false;
         }
     }
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _, _| {
-            let _ = show_main(app);
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if !crate::startup::from_login(args) {
+                let _ = show_main(app);
+            }
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(
@@ -461,7 +495,15 @@ pub fn run() {
                     }
                 })
                 .build(),
-        )
+        );
+    #[cfg(not(windows))]
+    let builder = builder.plugin(
+        tauri_plugin_autostart::Builder::new()
+            .app_name("SuperClipboard")
+            .arg(crate::startup::ARGUMENT)
+            .build(),
+    );
+    builder
         .setup(|app| {
             let portable = std::env::current_exe()
                 .ok()
@@ -566,6 +608,7 @@ pub fn run() {
             delete_block,
             clear_unpinned,
             get_settings,
+            startup_enabled,
             save_settings,
             export_archive,
             import_archive,

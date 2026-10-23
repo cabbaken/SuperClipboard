@@ -16,7 +16,7 @@ export function desktopAdapter(): Adapter {
     remove: id => invoke('delete_block', { id }),
     clear: () => invoke('clear_unpinned'),
     settings: () => invoke('get_settings'),
-    saveSettings: settings => invoke('save_settings', { settings }),
+    saveSettings: (settings, startAtLogin) => invoke('save_settings', { settings, ...(startAtLogin === undefined ? {} : { startAtLogin }) }),
     async exportArchive() {
       const path = await save({ defaultPath: `SuperClipboard-${new Date().toISOString().slice(0,10)}.scclip`, filters: [{ name: 'SuperClipboard history', extensions: ['scclip'] }] });
       if (!path) return 'cancelled';
