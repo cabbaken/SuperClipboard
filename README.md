@@ -2,7 +2,7 @@
 
 SuperClipboard is a local clipboard manager built with **Vue 3, TypeScript, Tauri 2, Rust, and SQLite**. It captures copies as blocks, keeps portable archives, synchronizes history between approved computers on a LAN, and transfers referenced files on demand.
 
-The desktop code targets Windows, macOS, and Linux. The build and native runtime have been exercised on Windows in this workspace; macOS and Linux still need platform testing. The browser edition shares the interface and archive format, with the clipboard access allowed by a browser.
+The desktop code targets Windows, macOS, and Linux. Windows has build and native-runtime validation. The macOS universal build, package checks and core tests have passed; macOS desktop behavior and Linux still need platform testing. The browser edition shares the interface and archive format, with the clipboard access allowed by a browser.
 
 ## Try the Windows portable build
 
@@ -20,6 +20,12 @@ Windows must have the **Microsoft Edge WebView2 Runtime** installed. The package
 The `portable.flag` file makes the app store its history at `data/history.sqlite3` beside the executable. SQLite may also create journal files in that directory while the app runs. Quit through the tray menu before moving or backing up the whole folder. Use **Export history** to create a single archive while the app is running.
 
 If `portable.flag` is absent, the app uses Tauri's normal application-data directory. `SUPERCLIPBOARD_DATA_DIR` overrides either location when set.
+
+## Try the macOS build
+
+Extract `build/releases/SuperClipboard-0.1.13-macos-universal.zip` on a Mac, then move `SuperClipboard.app` into Applications. The app includes Apple Silicon and Intel executables. History is stored in the macOS app-data folder outside the app bundle.
+
+This is an ad-hoc signed build for personal testing, without Developer ID signing or notarization. The ZIP's architecture, version, signature, checksum and executable permissions after extraction were verified. Native desktop/clipboard acceptance is still pending.
 
 ## What works now
 
@@ -221,7 +227,7 @@ The default builds a universal app for Apple Silicon and Intel. Use `bash script
 
 This build is **ad-hoc signed for personal testing**, without a Developer ID certificate or notarization. Public distribution needs the appropriate signing/notarization setup. The [Tauri macOS bundle](https://v2.tauri.app/distribute/macos-application-bundle/) and [signing](https://v2.tauri.app/distribute/sign/macos/) guides explain those options.
 
-Windows can prepare the source and start a build on a remote Mac or macOS CI runner. It cannot create this native macOS bundle using the supported Windows toolchain. The `.app` build must run on macOS. The existing CI matrix compiles for its Mac runner; it does not upload downloadable app artifacts. The new script has only been checked on Windows for shell syntax, argument validation and its non-Mac guard; a successful macOS compilation and runtime check are still required.
+Windows can prepare the source and start a build on a remote Mac or macOS CI runner. It cannot create this native macOS bundle using the supported Windows toolchain. The `.app` build must run on macOS. The existing CI matrix compiles for its Mac runner; it does not upload downloadable app artifacts. The universal build and package checks passed on an Apple Silicon Mac on November 4. After a universal build, run `bash tests/macos-package.sh` to check the extracted ZIP, including rejection of a missing Intel slice. Desktop/clipboard runtime acceptance remains pending.
 
 ### Linux desktop
 
@@ -241,7 +247,7 @@ bash scripts/dev.sh --build
 
 The frontend is written to `build/dist/`; the standalone desktop executable is written to `build/target/release/SuperClipboard-<version>`. The portable packaging script above targets Windows x64.
 
-The source includes a Windows/macOS/Linux CI build matrix. macOS/Linux builds and native runtime behavior have not been validated in this local session. Linux clipboard behavior and global shortcuts, particularly on Wayland, still need platform testing.
+The source includes a Windows/macOS/Linux CI build matrix. Linux builds and native runtime behavior remain unvalidated. Linux clipboard behavior and global shortcuts, particularly on Wayland, still need platform testing.
 
 ### Browser build
 
@@ -348,6 +354,8 @@ The **0.1.12 Windows package checks passed**: matching executable versions, x64 
 The **0.1.13 sign-in startup option** passed 85 Rust tests, 21 TypeScript tests and all 66 browser cases on October 24. Startup tests use a mocked registry and desktop bridge to cover enabling/disabling, quoted Unicode/space-containing Windows paths, portable target refresh, Task Manager overrides, exact rollback after partial registration or failed persistence, Save/Cancel, keyboard use, read/save errors and the minimum window size in both themes. The desktop compile check passed. Real Windows sign-in and macOS/Linux startup remain unverified; the running app, history, OS clipboard and Windows startup entries were preserved.
 
 The **0.1.13 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `04e3ed8c4a56d16b8fe9e301fe4dd84bc135389ca4da926879e34b9cd0a95d7c`. All 60 prior release program/archive/checksum files retained their hashes.
+
+The **0.1.13 macOS universal build** passed on November 4 with 79 Rust tests (65 library + 7 store + 7 sync), 21 TypeScript tests, the production frontend and release compilation for ARM64 and x86_64. Native package tests verified the version/identifier, both architectures, an intentionally missing Intel slice, the ad-hoc signature and executable permissions after ZIP extraction, and exclusion of local history/build data. ZIP size is 8,700,812 bytes; SHA-256 is `826e3187fab9ba16b6fac39f1ea4e99640e5c546d54015ff547816e9cf1be6b4`. The app was not launched; clipboard, tray, shortcut, real LAN/file paste and startup behavior on macOS remain unverified. Windows release ZIP checksums were rechecked; Windows application suites were not rerun.
 
 ## Browser behavior
 
