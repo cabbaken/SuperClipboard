@@ -202,13 +202,28 @@ To update an existing portable installation, quit from the tray, copy the new ex
 
 The observed GNU release build emits a warning about multiple manifests in `.rsrc`; earlier Windows releases passed the isolated native smoke fixture. Release resource cleanup and signing remain future work.
 
-### macOS and Linux desktop
+### macOS desktop
 
 On macOS, install the **Xcode Command Line Tools**:
 
 ```bash
 xcode-select --install
 ```
+
+Wait for installation to finish. Install Node.js 24 and pnpm 11, then run from an extracted source folder:
+
+```bash
+bash scripts/setup.sh --rust
+bash scripts/build-macos.sh
+```
+
+The default builds a universal app for Apple Silicon and Intel. Use `bash scripts/build-macos.sh apple-silicon` or `bash scripts/build-macos.sh intel` for a single architecture. The script installs the needed Rust targets, builds `SuperClipboard.app`, checks its architecture/version/signature, and creates `build/releases/SuperClipboard-<version>-macos-universal.zip` plus its SHA-256 file. Existing release ZIPs are preserved. Extract the ZIP on a Mac and move `SuperClipboard.app` into Applications. History uses the macOS app-data folder outside the app bundle.
+
+This build is **ad-hoc signed for personal testing**, without a Developer ID certificate or notarization. Public distribution needs the appropriate signing/notarization setup. The [Tauri macOS bundle](https://v2.tauri.app/distribute/macos-application-bundle/) and [signing](https://v2.tauri.app/distribute/sign/macos/) guides explain those options.
+
+Windows can prepare the source and start a build on a remote Mac or macOS CI runner. It cannot create this native macOS bundle using the supported Windows toolchain. The `.app` build must run on macOS. The existing CI matrix compiles for its Mac runner; it does not upload downloadable app artifacts. The new script has only been checked on Windows for shell syntax, argument validation and its non-Mac guard; a successful macOS compilation and runtime check are still required.
+
+### Linux desktop
 
 On Ubuntu 22.04, install the native libraries used by the CI configuration:
 
