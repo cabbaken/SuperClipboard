@@ -56,7 +56,10 @@ if [[ ! -f "$binary" ]]; then
   printf 'Expected app executable was not built: %s\n' "$binary" >&2
   exit 1
 fi
-xcrun lipo -verify_arch "${arches[@]}" "$binary"
+# Check separately for lipo versions that accept only one -verify_arch value.
+for arch in "${arches[@]}"; do
+  xcrun lipo "$binary" -verify_arch "$arch"
+done
 embedded_version="$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")"
 if [[ "$embedded_version" != "$version" ]]; then
   printf 'Bundle version %s does not match source version %s.\n' "$embedded_version" "$version" >&2
