@@ -37,6 +37,8 @@ folder. This archive contains program files only; earlier builds remain in place
 
 The default Ctrl+Shift+Space opens the compact side panel. Click a clip or press
 Enter to copy and close. Ctrl+Enter copies plain text. Escape dismisses the panel.
+Each opening returns the list to the top, selects the newest clip, and focuses
+search so you can type immediately or press Enter to copy the selected clip.
 Use Up/Down to browse. After the last loaded clip, Down selects Load more clips;
 Enter loads the next page and selects its first clip while keeping the panel open.
 Search keeps keyboard focus during and after loading, so you can type immediately.
