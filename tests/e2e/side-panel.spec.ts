@@ -1,16 +1,16 @@
 import { test, expect, type Page } from '@playwright/test';
 
-async function desktop(page: Page, label: 'main' | 'side' = 'side') {
-  await page.addInitScript(({ label }) => {
+async function desktop(page: Page, label: 'main' | 'side' = 'side', older = 0) {
+  await page.addInitScript(({ label, older }) => {
     const target = window as any;
     target.isTauri = true;
     const clip = (id: string, preview: string, pinned = false) => ({ id, preview, pinned, originDevice: 'fixture', capturedAt: 1780000000000, observedAt: 1780000000000, provenance: 'live', sourceId: 'editor', sourceName: 'Editor', attribution: 'confirmed', kind: 'text', localOnly: true, textHash: id, imageHash: null, htmlHash: null, rtfHash: null, files: [], updatedAt: 1 });
     const state = target.__fixture = {
       calls: [] as { command: string; args: any }[],
-      items: [clip('first', 'Most recent clip'), clip('second', 'Pinned command', true), clip('third', 'Earlier note')],
+      items: [clip('first', 'Most recent clip'), clip('second', 'Pinned command', true), clip('third', 'Earlier note'), ...Array.from({ length: older }, (_, i) => clip(`older-${i}`, `Older clip ${i}`))],
       callbacks: {} as Record<number, Function>, events: {} as Record<string, number>, next: 1,
       savePath: null as string | null, failExport: false, failCopy: false, waitCopy: false, finishCopy: null as Function | null,
-      theme: 'light',
+      theme: 'light', holdNextQuery: false, finishQuery: null as (() => void) | null,
     };
     target.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label } },
@@ -22,7 +22,12 @@ async function desktop(page: Page, label: 'main' | 'side' = 'side') {
           case 'get_settings': return { theme: state.theme, background: '', paused: false, retention: 1000, excludedApps: [], shortcut: 'CommandOrControl+Shift+Space' };
           case 'query_history': {
             const items = state.items.filter(item => (!args.query.pinned || item.pinned) && item.preview.toLowerCase().includes(args.query.text.toLowerCase()));
-            return { blocks: items.slice(args.query.offset, args.query.offset + args.query.limit), total: items.length };
+            const result = { blocks: items.slice(args.query.offset, args.query.offset + args.query.limit), total: items.length };
+            if (state.holdNextQuery) {
+              state.holdNextQuery = false;
+              await new Promise<void>(resolve => { state.finishQuery = resolve; });
+            }
+            return result;
           }
           case 'history_stats': return { total: 3, pinned: 1, text: 3, image: 0, files: 0, bytes: 24, sources: [] };
           case 'capture_status': return 'Test bridge';
@@ -37,11 +42,11 @@ async function desktop(page: Page, label: 'main' | 'side' = 'side') {
       },
     };
     target.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
-  }, { label });
+  }, { label, older });
 }
 const calls = (page: Page, command: string) => page.evaluate(command => (window as any).__fixture.calls.filter((call: any) => call.command === command), command);
-async function opened(page: Page) {
-  await page.evaluate(() => { const state = (window as any).__fixture; state.callbacks[state.events['side-panel-opened']]({ event: 'side-panel-opened', payload: null }); });
+async function panelEvent(page: Page, event: 'side-panel-opened' | 'history-changed' = 'side-panel-opened') {
+  await page.evaluate(event => { const state = (window as any).__fixture; state.callbacks[state.events[event]]({ event, payload: null }); }, event);
 }
 
 test('export cancellation is silent, success follows writing, and errors stay visible', async ({ page }) => {
@@ -100,12 +105,57 @@ test('search, pinned tab, pin menu, reopen, Escape and main panel controls work'
   await expect(page.locator('.side-clip').getByRole('button', { name: 'Unpin clip' })).toBeVisible();
   await page.getByRole('button', { name: 'Clear search' }).click();
   await page.getByRole('tab', { name: 'Pinned', exact: true }).click(); await expect(page.locator('.side-clip')).toHaveCount(2);
-  await opened(page); await expect(search).toHaveValue(''); await expect(search).toBeFocused();
+  await panelEvent(page); await expect(search).toHaveValue(''); await expect(search).toBeFocused();
   await expect(page.getByRole('tab', { name: 'Recent', exact: true })).toHaveAttribute('aria-selected', 'true');
   await expect(page.locator('.side-clip')).toHaveCount(3);
   await page.keyboard.press('Escape'); await expect.poll(() => calls(page, 'plugin:window|hide')).toHaveLength(1);
   await page.getByRole('button', { name: 'Open main panel', exact: true }).click();
   expect(await calls(page, 'open_main_panel')).toHaveLength(1);
+});
+
+test('reopening returns the scrolled list to the top and Enter copies its first clip', async ({ page }) => {
+  await desktop(page, 'side', 12);
+  await page.setViewportSize({ width: 400, height: 540 }); await page.goto('/');
+  const search = page.getByRole('textbox', { name: 'Search clips' });
+  const list = page.getByRole('region', { name: 'Clipboard history' });
+  const first = list.locator('.side-clip').first();
+  await expect(search).toBeFocused();
+  await page.getByRole('button', { name: 'Copy clip: Older clip 11', exact: true }).focus();
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await page.keyboard.press('Escape'); await expect.poll(() => calls(page, 'plugin:window|hide')).toHaveLength(1);
+
+  await panelEvent(page);
+  await expect(first).toHaveAttribute('aria-current', 'true');
+  await expect.poll(() => list.evaluate(el => el.scrollTop)).toBe(0);
+  await expect(first).toBeInViewport(); await expect(search).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page, 'copy_block')).toHaveLength(1);
+  expect((await calls(page, 'copy_block'))[0].args.id).toBe('first');
+});
+
+test('focus restoration and an overlapping history refresh cannot select an older clip on reopen', async ({ page }) => {
+  await desktop(page); await page.goto('/');
+  const search = page.getByRole('textbox', { name: 'Search clips' });
+  await expect(search).toBeFocused();
+  await page.getByRole('button', { name: 'Copy clip: Earlier note', exact: true }).focus();
+  await page.evaluate(() => { (window as any).__fixture.holdNextQuery = true; });
+  await panelEvent(page);
+  // A retained WebView can restore focus to the previous clip before IPC returns.
+  await page.evaluate(() => {
+    const previous = document.querySelector<HTMLButtonElement>('#side-clip-third .side-copy');
+    previous?.blur(); previous?.focus();
+  });
+  await page.evaluate(() => {
+    const state = (window as any).__fixture;
+    state.items.unshift({ ...state.items[0], id: 'newest', preview: 'Just copied' });
+  });
+  await panelEvent(page, 'history-changed');
+  await expect(page.locator('#side-clip-newest')).toHaveAttribute('aria-current', 'true');
+  await page.evaluate(() => { (window as any).__fixture.finishQuery(); });
+  await expect(search).toBeFocused(); await expect(page.locator('#side-clip-newest')).toHaveAttribute('aria-current', 'true');
+  await page.keyboard.press('Enter');
+  await expect.poll(() => calls(page, 'copy_block')).toHaveLength(1);
+  expect((await calls(page, 'copy_block'))[0].args.id).toBe('newest');
 });
 
 test('side menu stays within a small panel and Enter on pin never copies', async ({ page }) => {

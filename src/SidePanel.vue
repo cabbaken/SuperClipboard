@@ -15,12 +15,13 @@ const search = ref(''); const pinned = ref(false); const selectedId = ref(''); c
 const loadMoreSelected = ref(false); const loadingMore = ref(false); const loadMoreButton = ref<HTMLButtonElement>();
 const hasMore = computed(() => items.value.length < total.value);
 const preferences = ref<Settings>({ ...defaults, excludedApps: [] }); const searchInput = ref<HTMLInputElement>();
+const historyList = ref<HTMLElement>();
 const media = matchMedia('(prefers-color-scheme: dark)'); const systemDark = ref(media.matches);
 const theme = computed(() => preferences.value.theme === 'system' ? (systemDark.value ? 'dark' : 'light') : preferences.value.theme);
 const selected = computed(() => items.value.find(item => item.id === selectedId.value));
 const modifier = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
 const menu = ref<{ item: Block; x: number; y: number; scrollTop: number } | null>(null); const menuElement = ref<HTMLElement>();
-let version = 0; let timer: ReturnType<typeof setTimeout>; let dispose: (() => void) | undefined;
+let version = 0; let opening = false; let timer: ReturnType<typeof setTimeout>; let dispose: (() => void) | undefined;
 const onTheme = (event: MediaQueryListEvent) => { systemDark.value = event.matches; };
 const formatDate = (item: Block) => new Date(item.capturedAt ?? item.observedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 const icon = (item: Block) => item.kind === 'image' ? Image : item.kind === 'files' ? Files : FileText;
@@ -28,6 +29,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 
 async function refresh(append = false) {
   const current = ++version;
+  if (!append) loadingMore.value = false;
   try {
     const [page, settings] = await Promise.all([
       adapter.query({ text: search.value, source: '', kind: '', pinned: pinned.value, offset: append ? items.value.length : 0, limit: 50 }),
@@ -37,13 +39,29 @@ async function refresh(append = false) {
     items.value = append ? [...items.value, ...page.blocks] : page.blocks;
     total.value = page.total; preferences.value = settings;
     if (!append) loadMoreSelected.value = false;
-    if (!loadMoreSelected.value && !items.value.some(item => item.id === selectedId.value)) selectedId.value = items.value[0]?.id ?? '';
+    if (opening || (!loadMoreSelected.value && !items.value.some(item => item.id === selectedId.value))) selectedId.value = items.value[0]?.id ?? '';
     if (menu.value) {
       const item = items.value.find(item => item.id === menu.value!.item.id);
       if (item) menu.value.item = item; else closeMenu();
     }
+    if (opening) {
+      await nextTick();
+      if (current !== version) return false;
+      focusSearchAtTop();
+      opening = false;
+    }
     return true;
-  } catch (error) { if (current === version) message.value = errorText(error); return false; }
+  } catch (error) {
+    if (current === version) {
+      message.value = errorText(error);
+      if (opening) {
+        items.value = []; total.value = 0; selectedId.value = '';
+        focusSearchAtTop();
+        opening = false;
+      }
+    }
+    return false;
+  }
 }
 watch([search, pinned], () => { closeMenu(); loadMoreSelected.value = false; clearTimeout(timer); timer = setTimeout(() => { void refresh(); }, 100); });
 watch(theme, value => { document.documentElement.dataset.theme = value; }, { immediate: true });
@@ -53,7 +71,7 @@ async function action(task: () => Promise<void>) {
   try { await task(); } catch (error) { message.value = errorText(error); } finally { busy.value = false; }
 }
 async function copy(item: Block, plain = false) {
-  if (plain && !item.textHash) return;
+  if (opening || (plain && !item.textHash)) return;
   await action(async () => { await transfers.copy(item, plain); await adapter.hide(); });
 }
 async function cancelTransfer() { try { await transfers.cancel(); } catch (error) { message.value = errorText(error); } }
@@ -62,10 +80,11 @@ async function pin(item: Block) {
 }
 async function openMain() { await action(() => adapter.openMain()); }
 async function dismiss() { closeMenu(); await action(() => adapter.hide()); }
-function selectClip(item: Block) { loadMoreSelected.value = false; selectedId.value = item.id; }
-function selectLoadMore() { selectedId.value = ''; loadMoreSelected.value = true; }
+function selectClip(item: Block) { if (!opening) { loadMoreSelected.value = false; selectedId.value = item.id; } }
+function selectLoadMore() { if (!opening) { selectedId.value = ''; loadMoreSelected.value = true; } }
 async function focusSelection(focus = true) {
   await nextTick();
+  if (opening) return;
   const card = document.getElementById(`side-clip-${selectedId.value}`);
   const element = loadMoreSelected.value ? loadMoreButton.value : card;
   element?.scrollIntoView({ block: 'nearest' });
@@ -75,11 +94,13 @@ async function focusSelection(focus = true) {
   }
 }
 async function loadMore() {
-  if (busy.value || loadingMore.value || !hasMore.value) return;
+  if (opening || busy.value || loadingMore.value || !hasMore.value) return;
   loadingMore.value = true; message.value = '';
   searchInput.value?.focus({ preventScroll: true });
   const offset = items.value.length;
-  const loaded = await refresh(true);
+  const request = refresh(true); const current = version;
+  const loaded = await request;
+  if (current !== version) return;
   loadingMore.value = false;
   if (loaded && loadMoreSelected.value) {
     const item = items.value[offset] ?? items.value.at(-1);
@@ -89,9 +110,19 @@ async function loadMore() {
     await focusSelection(false);
   }
 }
+function focusSearchAtTop() {
+  searchInput.value?.focus({ preventScroll: true });
+  if (historyList.value) historyList.value.scrollTop = 0;
+}
 async function opened() {
+  opening = true;
+  version++;
   closeMenu(); message.value = ''; search.value = ''; pinned.value = false; selectedId.value = ''; loadMoreSelected.value = false;
-  clearTimeout(timer); await refresh(); await nextTick(); searchInput.value?.focus();
+  focusSearchAtTop();
+  // Let the filter watcher schedule its query before canceling that duplicate refresh.
+  await nextTick();
+  clearTimeout(timer);
+  await refresh();
 }
 function closeMenu(restoreFocus = false) {
   const item = menu.value?.item;
@@ -99,6 +130,7 @@ function closeMenu(restoreFocus = false) {
   if (restoreFocus && item) document.querySelector<HTMLButtonElement>(`#side-clip-${item.id} .side-copy`)?.focus();
 }
 async function showMenu(event: MouseEvent | KeyboardEvent, item: Block) {
+  if (opening) return;
   selectClip(item);
   const card = document.getElementById(`side-clip-${item.id}`);
   const rect = card?.getBoundingClientRect();
@@ -141,7 +173,7 @@ function keydown(event: KeyboardEvent) {
   }
   if (['ArrowUp', 'ArrowDown'].includes(event.key)) {
     event.preventDefault();
-    if (loadingMore.value) return;
+    if (opening || loadingMore.value) return;
     const index = loadMoreSelected.value ? items.value.length : items.value.findIndex(item => item.id === selectedId.value);
     const next = Math.max(0, Math.min(items.value.length - (hasMore.value ? 0 : 1), index + (event.key === 'ArrowDown' ? 1 : -1)));
     if (next === items.value.length && hasMore.value) selectLoadMore();
@@ -183,7 +215,7 @@ onUnmounted(() => { version++; dispose?.(); clearTimeout(timer); media.removeEve
     <div class="side-search"><Search :size="17" /><input ref="searchInput" v-model="search" aria-label="Search clips" placeholder="Search clipboard history…" :disabled="!ready" /><button v-if="search" class="icon-button" @click="search = ''" aria-label="Clear search"><X :size="14" /></button></div>
     <div class="side-tabs" role="tablist" aria-label="History view"><button role="tab" :aria-selected="!pinned" :class="{ active: !pinned }" @click="pinned = false">Recent</button><button role="tab" :aria-selected="pinned" :class="{ active: pinned }" @click="pinned = true"><Pin :size="13" />Pinned</button><span>{{ total }} {{ total === 1 ? 'clip' : 'clips' }}</span></div>
     <div v-if="message" class="side-error" role="alert"><span>{{ message }}</span><button class="icon-button" @click="message = ''" aria-label="Dismiss error"><X :size="14" /></button></div>
-    <section class="side-list" aria-label="Clipboard history" @scroll="scrolled">
+    <section ref="historyList" class="side-list" aria-label="Clipboard history" @scroll="scrolled">
       <div v-if="!ready && !message" class="side-empty"><LoaderCircle :size="24" /><p>Loading history…</p></div>
       <div v-else-if="!items.length" class="side-empty"><Clipboard :size="28" /><h2>{{ search ? 'No matching clips' : pinned ? 'No pinned clips yet' : 'Your clipboard is ready' }}</h2><p>{{ search ? 'Try a different search.' : pinned ? 'Pin clips you use often.' : 'Copy something to find it here.' }}</p><button class="secondary-button" @click="openMain">Open main panel</button></div>
       <article v-for="item in items" :key="item.id" :id="`side-clip-${item.id}`" class="side-clip" :class="{ selected: selectedId === item.id }" :aria-current="selectedId === item.id ? 'true' : undefined" @contextmenu.prevent="showMenu($event, item)">
