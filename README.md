@@ -6,11 +6,11 @@ The desktop code targets Windows, macOS, and Linux. Windows has build and native
 
 ## Try the Windows portable build
 
-Extract `build/releases/SuperClipboard-0.1.13-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.13.exe`. Keep these files together:
+Extract `build/releases/SuperClipboard-0.1.14-windows-x64.zip` into a writable folder, then run `SuperClipboard-0.1.14.exe`. Keep these files together:
 
 ```text
-SuperClipboard-0.1.13-windows-x64/
-  SuperClipboard-0.1.13.exe
+SuperClipboard-0.1.14-windows-x64/
+  SuperClipboard-0.1.14.exe
   WebView2Loader.dll
   portable.flag
 ```
@@ -45,7 +45,7 @@ The desktop worker listens for clipboard changes rather than continuously pollin
 ## Using the app
 
 1. Start SuperClipboard, then copy text, an image, or files in another app.
-2. Open the compact **side panel** with **Ctrl+Shift+Space** on Windows/Linux or **Cmd+Shift+Space** on macOS. The tray menu also opens it if the shortcut is unavailable. Use **Open main panel** for the full library, preferences, and archive tools.
+2. Open the compact **side panel** with **Ctrl+Shift+Space** on Windows/Linux or **Cmd+Shift+Space** on macOS. The tray menu also opens it if the shortcut is unavailable. Starting with 0.1.14, each opening returns to the top of Recent, selects the newest clip, and focuses search. Use **Open main panel** for the full library, preferences, and archive tools.
 3. Search, then click a clip or press **Enter** to copy it and close the side panel. Use **Ctrl+Enter** for plain text. Paste normally in your target app. The shortcut toggles the side panel; Escape and clicking another window also dismiss it.
 
 The side panel opens beside the editing caret on Windows when the active app exposes one; otherwise it opens beside the mouse pointer. It opens above or to the left when needed and stays within the monitor work area. It follows the saved appearance. The main panel keeps its full library layout. Export cancellation leaves no success notification; successful desktop saves show **History exported**, while the browser edition reports **History download started**.
@@ -183,10 +183,10 @@ This command checks version consistency, type-checks the Vue/TypeScript source, 
 
 ### Package a Windows portable release
 
-Choose an unused stable version **before building a new distributed release**. Existing `0.1.13` packages are preserved, so the next-release example uses `0.1.14`:
+Choose an unused stable version **before building a new distributed release**. Existing packages are preserved, so the next-release example uses `0.1.15`:
 
 ```powershell
-pnpm version:set 0.1.14
+pnpm version:set 0.1.15
 .\scripts\dev.ps1 -Build
 .\scripts\package.ps1
 ```
@@ -196,10 +196,10 @@ pnpm version:set 0.1.14
 The example produces:
 
 ```text
-build/target/release/SuperClipboard-0.1.14.exe
-build/releases/SuperClipboard-0.1.14-windows-x64/
-build/releases/SuperClipboard-0.1.14-windows-x64.zip
-build/releases/SuperClipboard-0.1.14-windows-x64.zip.sha256
+build/target/release/SuperClipboard-0.1.15.exe
+build/releases/SuperClipboard-0.1.15-windows-x64/
+build/releases/SuperClipboard-0.1.15-windows-x64.zip
+build/releases/SuperClipboard-0.1.15-windows-x64.zip.sha256
 ```
 
 The portable folder contains the executable, `WebView2Loader.dll`, `portable.flag`, and usage instructions. Packaging includes program files only and refuses to overwrite an existing release folder, ZIP, or checksum. The package is unsigned.
@@ -356,6 +356,8 @@ The **0.1.13 sign-in startup option** passed 85 Rust tests, 21 TypeScript tests 
 The **0.1.13 Windows release build and package checks passed**: matching executable versions, x64 architecture, four program-only ZIP entries and checksum `04e3ed8c4a56d16b8fe9e301fe4dd84bc135389ca4da926879e34b9cd0a95d7c`. All 60 prior release program/archive/checksum files retained their hashes.
 
 The **0.1.13 macOS universal build** passed on November 4 with 79 Rust tests (65 library + 7 store + 7 sync), 21 TypeScript tests, the production frontend and release compilation for ARM64 and x86_64. Native package tests verified the version/identifier, both architectures, an intentionally missing Intel slice, the ad-hoc signature and executable permissions after ZIP extraction, and exclusion of local history/build data. ZIP size is 8,700,812 bytes; SHA-256 is `826e3187fab9ba16b6fac39f1ea4e99640e5c546d54015ff547816e9cf1be6b4`. The app was not launched; clipboard, tray, shortcut, real LAN/file paste and startup behavior on macOS remain unverified. Windows release ZIP checksums were rechecked; Windows application suites were not rerun.
+
+The **0.1.14 Windows side-panel fix** passed both regressions (retained scroll and a focus/refresh race), all 68 browser cases, and 21 TypeScript tests. The Windows build and portable package checks passed; ZIP SHA-256 is `1e8f5d9fc7b39726ab70b437fcdfc1c24b2edf63559b64caed9ae83a4d3b8b64`. Existing Windows and Mac release files retained their hashes. The physical hotkey was not retested, and the Mac package remains at 0.1.13.
 
 ## Browser behavior
 
