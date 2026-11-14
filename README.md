@@ -23,7 +23,7 @@ If `portable.flag` is absent, the app uses Tauri's normal application-data direc
 
 ## Try the macOS build
 
-Extract `build/releases/SuperClipboard-0.1.13-macos-universal.zip` on a Mac, then move `SuperClipboard.app` into Applications. The app includes Apple Silicon and Intel executables. History is stored in the macOS app-data folder outside the app bundle.
+Extract `build/releases/SuperClipboard-0.1.14-macos-universal.zip` on a Mac, then move `SuperClipboard.app` into Applications. The app includes Apple Silicon and Intel executables. History is stored in the macOS app-data folder outside the app bundle.
 
 This is an ad-hoc signed build for personal testing, without Developer ID signing or notarization. The ZIP's architecture, version, signature, checksum and executable permissions after extraction were verified. Native desktop/clipboard acceptance is still pending.
 
@@ -358,6 +358,8 @@ The **0.1.13 Windows release build and package checks passed**: matching executa
 The **0.1.13 macOS universal build** passed on November 4 with 79 Rust tests (65 library + 7 store + 7 sync), 21 TypeScript tests, the production frontend and release compilation for ARM64 and x86_64. Native package tests verified the version/identifier, both architectures, an intentionally missing Intel slice, the ad-hoc signature and executable permissions after ZIP extraction, and exclusion of local history/build data. ZIP size is 8,700,812 bytes; SHA-256 is `826e3187fab9ba16b6fac39f1ea4e99640e5c546d54015ff547816e9cf1be6b4`. The app was not launched; clipboard, tray, shortcut, real LAN/file paste and startup behavior on macOS remain unverified. Windows release ZIP checksums were rechecked; Windows application suites were not rerun.
 
 The **0.1.14 Windows side-panel fix** passed both regressions (retained scroll and a focus/refresh race), all 68 browser cases, and 21 TypeScript tests. The Windows build and portable package checks passed; ZIP SHA-256 is `1e8f5d9fc7b39726ab70b437fcdfc1c24b2edf63559b64caed9ae83a4d3b8b64`. Existing Windows and Mac release files retained their hashes. The physical hotkey was not retested, and the Mac package remains at 0.1.13.
+
+The **0.1.14 macOS universal build** passed native compilation and extracted-package checks. The ZIP is 8,711,313 bytes, SHA-256 `fc4e7b144c58db2ae07dc11309e570ead1b2efbc988d39705a9e5a48942051ea`. Both copies were verified and the temporary build directory on the Mac was removed. No app runtime or core suites were rerun on macOS for this package.
 
 ## Browser behavior
 
