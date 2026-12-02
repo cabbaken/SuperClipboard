@@ -4,6 +4,10 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import type { Adapter, ImportResult } from '../domain/types';
 
+function toBytes(value: ArrayBuffer | Uint8Array | number[]): Uint8Array {
+  return value instanceof Uint8Array ? value : new Uint8Array(value);
+}
+
 export function desktopAdapter(): Adapter {
   return {
     desktop: true,
@@ -11,7 +15,12 @@ export function desktopAdapter(): Adapter {
     query: query => invoke('query_history', { query }),
     stats: () => invoke('history_stats'),
     capture: capture => invoke('capture_content', { capture }),
-    async payload(hash) { return new Uint8Array(await invoke<number[]>('read_payload', { hash })); },
+    async payload(hash) { return toBytes(await invoke<ArrayBuffer | number[]>('read_payload', { hash })); },
+    async imagePreview(hash, maxWidth, maxHeight) {
+      const value = await invoke<ArrayBuffer | number[] | undefined>('read_image_preview', { hash, maxWidth, maxHeight });
+      if (value === undefined) return toBytes(await invoke<ArrayBuffer | number[]>('read_payload', { hash }));
+      return toBytes(value);
+    },
     update: (id, pinned, localOnly) => invoke('update_block', { id, pinned, localOnly }),
     remove: id => invoke('delete_block', { id }),
     clear: () => invoke('clear_unpinned'),
@@ -31,7 +40,10 @@ export function desktopAdapter(): Adapter {
     copy: (block, plain = false, path = false, job) => invoke('copy_block', { id: block.id, plain, path, ...(job ? { job } : {}) }),
     async onChange(callback) { return listen('history-changed', callback); },
     status: () => invoke('capture_status'),
-    async hide() { await getCurrentWindow().hide(); },
+    async hide() {
+      await getCurrentWindow().hide();
+      await invoke('panel_hidden').catch(() => {});
+    },
     openMain: () => invoke('open_main_panel'),
     openSide: () => invoke('open_side_panel'),
   };

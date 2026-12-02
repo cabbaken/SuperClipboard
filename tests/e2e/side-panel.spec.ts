@@ -45,7 +45,7 @@ async function desktop(page: Page, label: 'main' | 'side' = 'side', older = 0) {
   }, { label, older });
 }
 const calls = (page: Page, command: string) => page.evaluate(command => (window as any).__fixture.calls.filter((call: any) => call.command === command), command);
-async function panelEvent(page: Page, event: 'side-panel-opened' | 'history-changed' = 'side-panel-opened') {
+async function panelEvent(page: Page, event: 'side-panel-opened' | 'side-panel-hidden' | 'history-changed' = 'side-panel-opened') {
   await page.evaluate(event => { const state = (window as any).__fixture; state.callbacks[state.events[event]]({ event, payload: null }); }, event);
 }
 
@@ -156,6 +156,17 @@ test('focus restoration and an overlapping history refresh cannot select an olde
   await page.keyboard.press('Enter');
   await expect.poll(() => calls(page, 'copy_block')).toHaveLength(1);
   expect((await calls(page, 'copy_block'))[0].args.id).toBe('newest');
+});
+
+test('hiding the side panel clears rendered clips and reopening reloads cleanly', async ({ page }) => {
+  await desktop(page); await page.setViewportSize({ width: 400, height: 540 }); await page.goto('/');
+  await expect(page.locator('.side-clip')).toHaveCount(3);
+  await panelEvent(page, 'side-panel-hidden');
+  await expect(page.locator('.side-clip')).toHaveCount(0);
+  await panelEvent(page, 'side-panel-opened');
+  await expect(page.locator('.side-clip')).toHaveCount(3);
+  await expect(page.getByRole('textbox', { name: 'Search clips' })).toBeFocused();
+  await expect(page.locator('#side-clip-first')).toHaveAttribute('aria-current', 'true');
 });
 
 test('side menu stays within a small panel and Enter on pin never copies', async ({ page }) => {

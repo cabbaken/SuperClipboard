@@ -54,6 +54,7 @@ export interface Adapter {
   stats(): Promise<Stats>;
   capture(capture: Capture): Promise<void>;
   payload(hash: string): Promise<Uint8Array>;
+  imagePreview?(hash: string, maxWidth: number, maxHeight: number): Promise<Uint8Array>;
   update(id: string, pinned: boolean, localOnly: boolean): Promise<void>;
   remove(id: string): Promise<void>;
   clear(): Promise<void>;

@@ -264,7 +264,7 @@ onMounted(async () => {
     await adapter.init(); preferences.value = await adapter.settings(); ready.value = true; dispose = await adapter.onChange(() => { void refresh(); }); await refresh();
     if (adapter.desktop) {
       await refreshLan().catch(error => notify(String(error), true));
-      const { listen } = await import('@tauri-apps/api/event'); const opened = await listen('panel-opened', () => { if (page.value === 'devices') mainHeading.value?.focus(); else searchInput.value?.focus(); }); const changed = dispose; const lanChanged = await listen('lan-changed', () => { void refreshLan().catch(error => notify(String(error), true)); });
+      const { listen } = await import('@tauri-apps/api/event'); const opened = await listen('panel-opened', () => { void refresh(); void refreshLan().catch(error => notify(String(error), true)); if (page.value === 'devices') mainHeading.value?.focus(); else searchInput.value?.focus(); }); const changed = dispose; const lanChanged = await listen('lan-changed', () => { void refreshLan().catch(error => notify(String(error), true)); });
       dispose = () => { changed?.(); opened(); lanChanged(); }; nextTick(() => searchInput.value?.focus());
     }
   }

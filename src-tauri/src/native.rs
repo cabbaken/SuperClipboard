@@ -18,7 +18,7 @@ use std::{
     thread,
     time::{Duration, Instant, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 
 enum Request {
     Capture {
@@ -186,7 +186,7 @@ fn set_status(status: &Mutex<String>, app: &AppHandle, value: &str) {
     if let Ok(mut status) = status.lock() {
         if *status != value {
             *status = value.into();
-            let _ = app.emit("history-changed", ());
+            crate::desktop::emit_visible(app, "history-changed", ());
         }
     }
 }
@@ -315,7 +315,7 @@ fn capture(
     *last_sequence = sequence;
     if captured {
         *recent_copy = None;
-        let _ = app.emit("history-changed", ());
+        crate::desktop::emit_visible(app, "history-changed", ());
     } else if explicit {
         return Err("The clipboard contains no supported content.".into());
     }

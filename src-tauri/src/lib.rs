@@ -5,6 +5,10 @@ mod caret;
 #[cfg(feature = "desktop")]
 mod desktop;
 mod group;
+#[cfg(any(feature = "desktop", test))]
+mod idle_reclaim;
+#[cfg(any(feature = "desktop", test))]
+mod image_preview;
 pub mod lan;
 mod live_sync;
 pub mod models;

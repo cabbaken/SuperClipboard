@@ -197,8 +197,13 @@ onMounted(async () => {
     await adapter.init(); dispose = await adapter.onChange(() => { void refresh(); });
     if (adapter.desktop) {
       const { listen } = await import('@tauri-apps/api/event');
-      const unlisten = await listen('side-panel-opened', () => { void opened(); }); const changed = dispose;
-      dispose = () => { changed?.(); unlisten(); };
+      const unlisten = await listen('side-panel-opened', () => { void opened(); });
+      const hidden = await listen('side-panel-hidden', () => {
+        version++; opening = false; clearTimeout(timer); closeMenu();
+        items.value = []; total.value = 0; selectedId.value = ''; loadMoreSelected.value = false; loadingMore.value = false; message.value = '';
+      });
+      const changed = dispose;
+      dispose = () => { changed?.(); unlisten(); hidden(); };
     }
     await refresh(); ready.value = true; await nextTick(); searchInput.value?.focus();
   } catch (error) { message.value = errorText(error); }

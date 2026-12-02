@@ -162,3 +162,56 @@ test('search clears the pagination selection so Enter copies the new result', as
   await page.keyboard.press('Enter'); await expect.poll(() => calls(page, 'copy_block')).toHaveLength(1);
   expect((await calls(page, 'copy_block'))[0].args.id).toBe('clip-74');
 });
+
+test('image previews request bounded binary previews and revoke thumbnails when scrolled offscreen', async ({ page }) => {
+  await page.addInitScript(({ png }) => {
+    const target = window as any;
+    target.isTauri = true;
+    const clip = (index: number, isImage = false) => ({
+      id: `clip-${index}`, preview: isImage ? 'Saved image' : `Clip ${index}`, pinned: false,
+      originDevice: 'fixture', capturedAt: 1780000000000 - index, observedAt: 1780000000000 - index,
+      provenance: 'live', sourceId: 'editor', sourceName: 'Editor', attribution: 'confirmed',
+      kind: isImage ? 'image' : 'text', localOnly: false,
+      textHash: isImage ? null : `text-${index}`, imageHash: isImage ? 'png' : null,
+      imageSize: isImage ? png.length : null, htmlHash: null, rtfHash: null, files: [], updatedAt: 1,
+    });
+    const state = target.__mem = {
+      calls: [] as { command: string; args: any }[],
+      created: [] as string[],
+      revoked: [] as string[],
+      items: [clip(0, true), ...Array.from({ length: 30 }, (_, i) => clip(i + 1, false))],
+    };
+    const origCreate = URL.createObjectURL.bind(URL);
+    const origRevoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (obj: Blob | MediaSource) => { const url = origCreate(obj); state.created.push(url); return url; };
+    URL.revokeObjectURL = (url: string) => { state.revoked.push(url); origRevoke(url); };
+    target.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: 'main' } }, transformCallback() { return 1; },
+      async invoke(command: string, args: any) {
+        state.calls.push({ command, args });
+        switch (command) {
+          case 'get_settings': return { theme: 'light', background: '', paused: false, retention: 1000, excludedApps: [], shortcut: 'CommandOrControl+Shift+Space' };
+          case 'query_history': return { blocks: state.items.slice(args.query.offset, args.query.offset + args.query.limit), total: state.items.length };
+          case 'history_stats': return { total: state.items.length, pinned: 0, text: 30, image: 1, files: 0, bytes: png.length, sources: [] };
+          case 'read_image_preview': return new Uint8Array(png).buffer;
+          case 'read_payload': return new TextEncoder().encode('Fixture text').buffer;
+          case 'capture_status': return 'Test bridge';
+          case 'plugin:event|listen': return 1;
+          default: return;
+        }
+      },
+    };
+    target.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+  }, { png: Array.from(png) });
+  await page.setViewportSize({ width: 1160, height: 780 });
+  await page.goto('/');
+  await expect(page.getByAltText('Clipboard image thumbnail')).toBeVisible();
+  await expect(page.getByAltText('Saved clipboard image')).toBeVisible();
+  const previewCalls = await page.evaluate(() => (window as any).__mem.calls.filter((c: any) => c.command === 'read_image_preview').map((c: any) => c.args));
+  expect(previewCalls).toContainEqual({ hash: 'png', maxWidth: 480, maxHeight: 280 });
+  expect(previewCalls).toContainEqual({ hash: 'png', maxWidth: 1600, maxHeight: 1200 });
+  const beforeRevoked = await page.evaluate(() => (window as any).__mem.revoked.length);
+  await page.locator('.clip-list').evaluate(el => { el.scrollTop = el.scrollHeight; });
+  await expect.poll(() => page.evaluate(() => (window as any).__mem.revoked.length)).toBeGreaterThan(beforeRevoked);
+  await expect(page.locator('#clip-clip-0 img')).toHaveCount(0);
+});

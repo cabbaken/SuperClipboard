@@ -1,5 +1,7 @@
 use crate::{
     caret::editing_caret,
+    idle_reclaim::IdleReclaim,
+    image_preview::PreviewCache,
     lan::{Config as LanConfig, Discovered, Lan, PairResult, Status as LanStatus, SyncResult},
     models::*,
     native::Native,
@@ -10,15 +12,20 @@ use crate::{
 use std::{
     path::PathBuf,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    Emitter, Manager, State,
+    Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder,
 };
 #[cfg(not(windows))]
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+
+const SIDE_IDLE_RECLAIM: Duration = Duration::from_secs(60);
+const PREVIEW_CACHE_ENTRIES: usize = 32;
+const PREVIEW_CACHE_BYTES: usize = 4 * 1024 * 1024;
 
 pub struct Backend {
     store: Arc<Store>,
@@ -26,6 +33,8 @@ pub struct Backend {
     shortcut_error: Mutex<Option<String>>,
     lan: Result<Arc<Lan>>,
     transfers: Arc<Transfers>,
+    previews: Arc<PreviewCache>,
+    side_reclaim: IdleReclaim,
 }
 #[tauri::command]
 async fn lan_status(state: State<'_, Backend>) -> Result<LanStatus> {
@@ -53,13 +62,13 @@ async fn recovery_stage_identity(
         crate::recovery::stage_identity(&store, &PathBuf::from(path), &id, &public_key)
     })
     .await?;
-    let _ = app.emit("lan-changed", ());
+    emit_visible(&app, "lan-changed", ());
     Ok(())
 }
 #[tauri::command]
 async fn recovery_cancel_identity(app: tauri::AppHandle, state: State<'_, Backend>) -> Result<()> {
     crate::recovery::cancel_identity(&state.store)?;
-    let _ = app.emit("lan-changed", ());
+    emit_visible(&app, "lan-changed", ());
     Ok(())
 }
 #[tauri::command]
@@ -96,7 +105,7 @@ async fn recovery_stop_claim(
     origin: String,
 ) -> Result<()> {
     crate::recovery::stop_claim(&state.store, &origin)?;
-    let _ = app.emit("lan-changed", ());
+    emit_visible(&app, "lan-changed", ());
     Ok(())
 }
 #[tauri::command]
@@ -119,7 +128,7 @@ async fn recovery_reject(
     version: String,
 ) -> Result<()> {
     crate::recovery::reject(&state.store, &source, &origin, &version)?;
-    let _ = app.emit("lan-changed", ());
+    emit_visible(&app, "lan-changed", ());
     Ok(())
 }
 #[tauri::command]
@@ -129,7 +138,7 @@ async fn recovery_remove_route(
     origin: String,
 ) -> Result<()> {
     crate::recovery::remove_route(&state.store, &origin)?;
-    let _ = app.emit("lan-changed", ());
+    emit_visible(&app, "lan-changed", ());
     Ok(())
 }
 #[tauri::command]
@@ -188,8 +197,19 @@ async fn delete_shared_block(
     changed(&app);
     Ok(())
 }
+pub(crate) fn emit_visible<S: serde::Serialize + Clone>(
+    app: &tauri::AppHandle,
+    event: &str,
+    payload: S,
+) {
+    for (label, window) in app.webview_windows() {
+        if window.is_visible().unwrap_or(false) {
+            let _ = app.emit_to(&label, event, payload.clone());
+        }
+    }
+}
 fn changed(app: &tauri::AppHandle) {
-    let _ = app.emit("history-changed", ());
+    emit_visible(app, "history-changed", ());
 }
 async fn blocking<T: Send + 'static>(
     task: impl FnOnce() -> Result<T> + Send + 'static,
@@ -209,9 +229,32 @@ async fn history_stats(state: State<'_, Backend>) -> Result<Stats> {
     blocking(move || store.stats()).await
 }
 #[tauri::command]
-async fn read_payload(state: State<'_, Backend>, hash: String) -> Result<Vec<u8>> {
+async fn read_payload(state: State<'_, Backend>, hash: String) -> Result<tauri::ipc::Response> {
     let store = state.store.clone();
-    blocking(move || store.payload(&hash)).await
+    let bytes = blocking(move || store.payload(&hash)).await?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+#[tauri::command]
+async fn read_image_preview(
+    state: State<'_, Backend>,
+    hash: String,
+    max_width: u32,
+    max_height: u32,
+) -> Result<tauri::ipc::Response> {
+    let store = state.store.clone();
+    let previews = state.previews.clone();
+    let bytes = blocking(move || {
+        let (width, height) = crate::image_preview::clamp_bounds(max_width, max_height);
+        if let Some(cached) = previews.get(&hash, width, height) {
+            return Ok(cached);
+        }
+        let original = store.payload(&hash)?;
+        let resized = crate::image_preview::resize_png(&original, width, height)?;
+        previews.insert(hash, width, height, resized.clone());
+        Ok(resized)
+    })
+    .await?;
+    Ok(tauri::ipc::Response::new(bytes))
 }
 #[tauri::command]
 async fn capture_content(
@@ -407,26 +450,81 @@ fn capture_status(state: State<'_, Backend>) -> Result<String> {
         None => capture,
     })
 }
-fn show_main(app: &tauri::AppHandle) -> Result<()> {
-    let window = app
-        .get_webview_window("main")
-        .ok_or("Main panel is unavailable")?;
-    if let Some(side) = app.get_webview_window("side") {
-        let _ = side.hide();
+fn keep_main_hidden() -> bool {
+    std::env::var_os("SUPERCLIPBOARD_START_HIDDEN").is_some()
+}
+fn on_side_hidden(app: &tauri::AppHandle) {
+    let _ = app.emit_to("side", "side-panel-hidden", ());
+    if let Some(backend) = app.try_state::<Backend>() {
+        backend.side_reclaim.schedule();
     }
+}
+fn hide_side(app: &tauri::AppHandle, window: &tauri::WebviewWindow) -> Result<()> {
+    window.hide().map_err(|e| e.to_string())?;
+    on_side_hidden(app);
+    Ok(())
+}
+fn create_main(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow> {
+    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+        .title("SuperClipboard · Main panel")
+        .inner_size(1160.0, 780.0)
+        .min_inner_size(740.0, 560.0)
+        .visible(true)
+        .build()
+        .or_else(|error| {
+            app.get_webview_window("main")
+                .ok_or_else(|| error.to_string())
+        })
+}
+fn create_side(app: &tauri::AppHandle) -> Result<tauri::WebviewWindow> {
+    WebviewWindowBuilder::new(app, "side", WebviewUrl::App("index.html?panel=side".into()))
+        .title("SuperClipboard · Side panel")
+        .inner_size(400.0, 540.0)
+        .visible(false)
+        .resizable(false)
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .shadow(false)
+        .build()
+        .or_else(|error| {
+            app.get_webview_window("side")
+                .ok_or_else(|| error.to_string())
+        })
+}
+fn show_main(app: &tauri::AppHandle) -> Result<()> {
+    if let Some(side) = app.get_webview_window("side") {
+        if side.is_visible().unwrap_or(false) {
+            let _ = hide_side(app, &side);
+        }
+    }
+    let (window, created) = match app.get_webview_window("main") {
+        Some(window) => (window, false),
+        None => (create_main(app)?, true),
+    };
     window.show().map_err(|e| e.to_string())?;
     window.unminimize().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
-    app.emit_to("main", "panel-opened", ())
-        .map_err(|e| e.to_string())
+    if !created {
+        app.emit_to("main", "panel-opened", ())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 fn show_side(app: &tauri::AppHandle, toggle: bool) -> Result<()> {
-    let window = app
-        .get_webview_window("side")
-        .ok_or("Side panel is unavailable")?;
-    if toggle && window.is_focused().unwrap_or(false) {
-        return window.hide().map_err(|e| e.to_string());
+    if let Some(backend) = app.try_state::<Backend>() {
+        backend.side_reclaim.cancel();
     }
+    let existing = app.get_webview_window("side");
+    if let Some(window) = &existing {
+        if toggle && window.is_focused().unwrap_or(false) {
+            return hide_side(app, window);
+        }
+    }
+    let (window, created) = match existing {
+        Some(window) => (window, false),
+        None => (create_side(app)?, true),
+    };
     let anchor = editing_caret().or_else(|| {
         app.cursor_position()
             .ok()
@@ -460,30 +558,47 @@ fn show_side(app: &tauri::AppHandle, toggle: bool) -> Result<()> {
     window.show().map_err(|e| e.to_string())?;
     window.unminimize().map_err(|e| e.to_string())?;
     window.set_focus().map_err(|e| e.to_string())?;
-    app.emit_to("side", "side-panel-opened", ())
-        .map_err(|e| e.to_string())
+    if !created {
+        app.emit_to("side", "side-panel-opened", ())
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 #[tauri::command]
-fn open_main_panel(app: tauri::AppHandle) -> Result<()> {
+async fn open_main_panel(app: tauri::AppHandle) -> Result<()> {
     show_main(&app)
 }
 #[tauri::command]
-fn open_side_panel(app: tauri::AppHandle) -> Result<()> {
+async fn open_side_panel(app: tauri::AppHandle) -> Result<()> {
     show_side(&app, false)
+}
+#[tauri::command]
+fn panel_hidden(app: tauri::AppHandle, window: tauri::WebviewWindow) {
+    if window.label() == "main" {
+        if !keep_main_hidden() {
+            let _ = window.destroy();
+        }
+    } else if window.label() == "side" {
+        on_side_hidden(&app);
+    }
 }
 pub fn run() {
     let mut context = tauri::generate_context!();
-    if crate::startup::from_login(std::env::args_os())
-        || std::env::var_os("SUPERCLIPBOARD_START_HIDDEN").is_some()
-    {
+    if keep_main_hidden() {
         for window in &mut context.config_mut().app.windows {
             window.visible = false;
         }
+    } else if crate::startup::from_login(std::env::args_os()) {
+        // Start tray-only on login without allocating an idle WebView.
+        context.config_mut().app.windows.clear();
     }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if !crate::startup::from_login(args) {
-                let _ = show_main(app);
+                let handle = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = show_main(&handle);
+                });
             }
         }))
         .plugin(tauri_plugin_dialog::init())
@@ -491,7 +606,10 @@ pub fn run() {
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, _, event| {
                     if event.state() == ShortcutState::Pressed {
-                        let _ = show_side(app, true);
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = show_side(&handle, true);
+                        });
                     }
                 })
                 .build(),
@@ -523,7 +641,7 @@ pub fn run() {
             let native = Arc::new(Native::start(app.handle().clone(), store.clone()));
             let handle = app.handle().clone();
             let lan = Lan::new(store.clone(), move || {
-                let _ = handle.emit("lan-changed", ());
+                emit_visible(&handle, "lan-changed", ());
                 changed(&handle);
             });
             if let Ok(lan) = &lan {
@@ -534,19 +652,29 @@ pub fn run() {
             let transfer_handle = app.handle().clone();
             let cache = std::fs::canonicalize(&data)?.join("file-cache");
             let transfers = Transfers::new(store.clone(), lan.clone(), cache, move |progress| {
-                let _ = transfer_handle.emit("file-transfer-progress", progress);
+                emit_visible(&transfer_handle, "file-transfer-progress", progress);
             });
             let shortcut_error = app
                 .global_shortcut()
                 .register(shortcut.as_str())
                 .err()
                 .map(|error| format!("Shortcut unavailable: {error}. Use the tray."));
+            let reclaim_handle = app.handle().clone();
+            let side_reclaim = IdleReclaim::new(SIDE_IDLE_RECLAIM, move || {
+                if let Some(side) = reclaim_handle.get_webview_window("side") {
+                    if !side.is_visible().unwrap_or(false) {
+                        let _ = side.destroy();
+                    }
+                }
+            });
             app.manage(Backend {
                 store,
                 native,
                 lan,
                 transfers,
                 shortcut_error: Mutex::new(shortcut_error),
+                previews: Arc::new(PreviewCache::new(PREVIEW_CACHE_ENTRIES, PREVIEW_CACHE_BYTES)),
+                side_reclaim,
             });
             let open = MenuItem::with_id(app, "open", "Open main panel", true, None::<&str>)?;
             let side = MenuItem::with_id(app, "side", "Open side panel", true, None::<&str>)?;
@@ -560,10 +688,16 @@ pub fn run() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => {
-                        let _ = show_main(app);
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = show_main(&handle);
+                        });
                     }
                     "side" => {
-                        let _ = show_side(app, false);
+                        let handle = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = show_side(&handle, false);
+                        });
                     }
                     "quit" => app.exit(0),
                     "pause" => {
@@ -583,7 +717,10 @@ pub fn run() {
                         ..
                     } = event
                     {
-                        let _ = show_main(tray.app_handle());
+                        let handle = tray.app_handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = show_main(&handle);
+                        });
                     }
                 });
             #[cfg(target_os = "macos")]
@@ -603,17 +740,28 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                if window.label() == "main" && keep_main_hidden() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                } else if window.label() == "side" {
+                    if let Some(backend) = window.app_handle().try_state::<Backend>() {
+                        backend.side_reclaim.cancel();
+                    }
+                }
             }
-            if window.label() == "side" && matches!(event, tauri::WindowEvent::Focused(false)) {
+            if window.label() == "side"
+                && matches!(event, tauri::WindowEvent::Focused(false))
+                && window.is_visible().unwrap_or(false)
+            {
                 let _ = window.hide();
+                on_side_hidden(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
             query_history,
             history_stats,
             read_payload,
+            read_image_preview,
             capture_content,
             update_block,
             delete_block,
@@ -631,6 +779,7 @@ pub fn run() {
             capture_status,
             open_main_panel,
             open_side_panel,
+            panel_hidden,
             lan_status,
             recovery_preview_identity,
             recovery_stage_identity,
@@ -653,6 +802,13 @@ pub fn run() {
             lan_sync,
             delete_shared_block
         ])
-        .run(context)
-        .expect("SuperClipboard failed to start");
+        .build(context)
+        .expect("SuperClipboard failed to start")
+        .run(|_app, event| {
+            if let tauri::RunEvent::ExitRequested { api, code, .. } = event {
+                if code.is_none() {
+                    api.prevent_exit();
+                }
+            }
+        });
 }

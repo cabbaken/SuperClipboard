@@ -27,7 +27,10 @@ const browser = await chromium.connectOverCDP('http://127.0.0.1:9225');
 const page = browser.contexts()[0].pages().find(page => /tauri|localhost/.test(page.url())) || browser.contexts()[0].pages()[0];
 if (!page) throw new Error('Native WebView2 page was not found.');
 await page.waitForFunction(() => !!window.__TAURI_INTERNALS__?.invoke);
-const invoke = (command, args = {}) => page.evaluate(({ command, args }) => window.__TAURI_INTERNALS__.invoke(command, args), { command, args });
+const invoke = (command, args = {}) => page.evaluate(async ({ command, args }) => {
+  const result = await window.__TAURI_INTERNALS__.invoke(command, args);
+  return result instanceof ArrayBuffer ? Array.from(new Uint8Array(result)) : result;
+}, { command, args });
 const imported = await invoke('import_archive', { path: fixture }); assert.equal(imported.added, 1);
 await page.locator('.clip-card').first().waitFor();
 const result = await invoke('query_history', { query: { text: '中', source: 'fixture', kind: 'text', pinned: false, offset: 0, limit: 50 } });
