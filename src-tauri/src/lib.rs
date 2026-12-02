@@ -20,5 +20,7 @@ mod startup;
 pub mod store;
 pub mod sync;
 pub mod transfer;
+#[cfg(any(all(feature = "desktop", target_os = "macos"), test))]
+mod tray_icon;
 #[cfg(feature = "desktop")]
 pub use desktop::run;

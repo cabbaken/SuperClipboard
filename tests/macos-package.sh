@@ -27,6 +27,7 @@ binary="$app/Contents/MacOS/$binary_name"
 test -x "$binary"
 [[ "$(plutil -extract CFBundleShortVersionString raw -o - "$app/Contents/Info.plist")" == "$version" ]]
 [[ "$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")" == "$identifier" ]]
+[[ "$(plutil -extract LSUIElement raw -o - "$app/Contents/Info.plist")" == "true" ]]
 for arch in arm64 x86_64; do xcrun lipo "$binary" -verify_arch "$arch"; done
 codesign --verify --deep --strict "$app"
 # A missing Intel slice must fail the same check used by the packager.

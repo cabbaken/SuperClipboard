@@ -505,6 +505,8 @@ pub fn run() {
     );
     builder
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let portable = std::env::current_exe()
                 .ok()
                 .and_then(|path| path.parent().map(PathBuf::from))
@@ -584,6 +586,15 @@ pub fn run() {
                         let _ = show_main(tray.app_handle());
                     }
                 });
+            #[cfg(target_os = "macos")]
+            {
+                let (rgba, width, height) =
+                    crate::tray_icon::macos_template_rgba().map_err(std::io::Error::other)?;
+                tray = tray
+                    .icon(tauri::image::Image::new_owned(rgba, width, height))
+                    .icon_as_template(true);
+            }
+            #[cfg(not(target_os = "macos"))]
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
